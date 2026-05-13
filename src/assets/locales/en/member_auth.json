@@ -1,0 +1,13 @@
+{
+   "login": {
+      "error": {
+         "member_not_existed": "Member not existed",
+         "wrong_password": "Wrong password"
+      }
+   },
+   "register": {
+      "error": {
+         "member_existed": "Member existed"
+      }
+   }
+}

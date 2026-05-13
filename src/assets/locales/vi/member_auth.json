@@ -1,0 +1,13 @@
+{
+   "login": {
+      "error": {
+         "member_not_existed": "Tài khoản không tồn tại",
+         "wrong_password": "Mật khẩu không chính xác"
+      }
+   },
+   "register": {
+      "error": {
+         "member_existed": "Tài khoản đã tồn tại"
+      }
+   }
+}

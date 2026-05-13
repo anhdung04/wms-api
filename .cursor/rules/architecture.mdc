@@ -1,0 +1,108 @@
+---
+description: NestJS Core Source API architecture rules and conventions
+globs: src/**/*.ts
+---
+
+# Core Source API - Architecture Rules
+
+## Tech Stack
+- NestJS + TypeORM 3 + PostgreSQL
+- Library: `ape-nestjs-typeorm3-kit` (MUST use for controllers, repos, modules)
+- Path alias: `~/` → `src/`
+
+## MUST USE from `ape-nestjs-typeorm3-kit`
+
+### Controller: Use `DefController`, `DefGet`, `DefPost`, `DefPut`, `DefPatch`, `DefDelete`
+```typescript
+import { DefController, DefGet, DefPost, DefPut, DefDelete } from 'ape-nestjs-typeorm3-kit';
+
+@DefController('products')
+export class ProductController {
+  @DefGet('', { summary: 'List products' })
+  findAll() {}
+
+  @DefPost('', { summary: 'Create product', bodyType: CreateProductDto })
+  create(@Body() dto: CreateProductDto) {}
+}
+```
+
+### Repository: Use `DefEntityRepository`, `InjectRepo`
+```typescript
+// Define repo
+import { DefEntityRepository } from 'ape-nestjs-typeorm3-kit';
+import { PrimaryRepo } from '../primary-base.repo';
+
+@DefEntityRepository(ProductEntity)
+export class ProductRepo extends PrimaryRepo<ProductEntity> {}
+
+// Inject in service
+import { InjectRepo } from 'ape-nestjs-typeorm3-kit';
+
+@Injectable()
+export class ProductService {
+  constructor(@InjectRepo(ProductRepo) private productRepo: ProductRepo) {}
+}
+```
+
+### Module: Use `ChildModule` and `lazyLoadClasses`
+```typescript
+import { ChildModule, lazyLoadClasses } from 'ape-nestjs-typeorm3-kit';
+const controllers = lazyLoadClasses(__dirname, ['.controller']);
+const services = lazyLoadClasses(__dirname, ['.service']);
+
+@ChildModule({
+  prefix: 'client',
+  imports: [PrimaryRepoModule],
+  providers: [...services],
+  controllers: [...controllers],
+})
+export class ClientModule implements NestModule {}
+```
+
+### Transaction: Use `DefTransaction`
+```typescript
+import { DefTransaction } from 'ape-nestjs-typeorm3-kit';
+
+@DefTransaction()
+async createWithItems(dto: CreateDto) { ... }
+```
+
+## File Structure Rules
+
+### Entity → `src/domains/primary/{name}/{name}.entity.ts`
+- MUST extend `PrimaryBaseEntity`
+- MUST use `@Entity('table_name')` decorator
+- MUST export from `src/domains/primary/index.ts`
+
+### Repository → `src/domains/primary/{name}/{name}.repo.ts`
+- MUST use `@DefEntityRepository(Entity)` decorator
+- MUST extend `PrimaryRepo<Entity>`
+- MUST export from `src/domains/primary/index.ts`
+
+### Service → `src/modules/{module}/{feature}/{feature}.service.ts`
+- MUST use `@Injectable()` decorator
+- MUST inject repos via `@InjectRepo(RepoClass)`
+- MUST throw `BusinessException` for business errors
+
+### Controller → `src/modules/{module}/{feature}/{feature}.controller.ts`
+- MUST use `@DefController(prefix)` instead of `@Controller`
+- MUST use `@DefGet/DefPost/DefPut/DefDelete` instead of `@Get/@Post/@Put/@Delete`
+
+### DTO → `src/modules/{module}/{feature}/dto/index.ts`
+- Use `class-validator` decorators
+- Use `@ApiProperty` / `@ApiPropertyOptional` for Swagger
+
+## Import Rules
+- Cross-module: use `~/` alias (e.g., `import { MemberRepo } from '~/domains/primary'`)
+- Within same module: use relative paths
+- Repos and entities: always import from `~/domains/primary`
+- Exceptions: import from `~/@systems/exceptions`
+- Config: import from `~/@config/env`
+
+## Auto-loading
+Controllers and Services inside a module directory are auto-loaded by `lazyLoadClasses`.
+No manual registration needed - just create the file in the correct directory.
+
+## URL Pattern
+`/api/{modulePrefix}/{controllerPrefix}/{methodPath}`
+Example: `/api/client/products/:id`

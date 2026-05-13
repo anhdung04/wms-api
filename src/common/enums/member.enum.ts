@@ -1,0 +1,14 @@
+export namespace NSMember {
+  export enum EStatus {
+    INACTIVE = 'INACTIVE',
+    ACTIVE = 'ACTIVE',
+    LOCKED = 'LOCKED',
+  }
+  export enum EAuthProviderType {
+    EMAIL = 'EMAIL',
+    APE = 'APE',
+    GOOGLE = 'GOOGLE',
+    FACEBOOK = 'FACEBOOK',
+    APPLE = 'APPLE',
+  }
+}

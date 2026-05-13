@@ -1,0 +1,462 @@
+# 📐 Core Source API - Architecture Documentation
+
+> **Tech Stack:** NestJS + TypeORM 3 + PostgreSQL + `ape-nestjs-typeorm3-kit`
+> **Path alias:** `~/` → `src/`
+
+---
+
+## 📁 Project Structure
+
+```
+src/
+├── @config/              # Environment & app configuration
+│   └── env.ts            # configEnv() - typed env variables
+├── @core/                # Core infrastructure
+│   ├── context/          # RequestContext (CLS-based per-request storage)
+│   ├── helpers/          # Security, validation, memory-cache helpers
+│   └── network/          # HTTP client utilities
+├── @systems/             # Cross-cutting concerns
+│   ├── exceptions/       # BusinessException, HttpExceptionFilter, TypeOrmFilter
+│   ├── interceptors/     # Logging, Serializer interceptors
+│   ├── middlewares/      # ContextMiddleware, LoggerMiddleware
+│   ├── pipe/             # ValidatePipe (class-validator)
+│   └── utils/            # PageRequest, PageResponse utilities
+├── @types/               # Global TypeScript type declarations
+├── assets/               # i18n locale files
+├── common/               # Shared business utilities
+│   ├── connectors/       # External API connectors
+│   ├── constants/        # GLOBAL_PREFIX, KEY_HEADER, KEY_SESSION_CONTEXT
+│   ├── enums/            # Business enums (NSMember, etc.)
+│   └── helpers/          # Parser, business helpers
+├── databases/            # Database connections
+│   ├── constants.ts      # PRIMARY_CONNECTION_NAME = 'default'
+│   ├── helper/           # initConnection() - TypeORM + transactional setup
+│   ├── primary.database.ts  # Primary PostgreSQL connection
+│   └── index.ts          # Export all database connections
+├── domains/              # ⭐ Domain layer (Entity + Repository)
+│   ├── base.repo.ts      # BaseRepository, BaseRepoPostgreSql
+│   └── primary/          # Primary database domain
+│       ├── primary-base.entity.ts  # PrimaryBaseEntity (id, tenantId, audit fields)
+│       ├── primary-base.repo.ts    # PrimaryRepo<Entity>
+│       ├── primary-repo.module.ts  # DefRepositoryModule registration
+│       ├── member/                 # Member entity + repo
+│       ├── member-auth-provider/   # MemberAuthProvider entity + repo
+│       └── index.ts               # Re-exports all entities & repos
+├── modules/              # ⭐ Feature modules
+│   ├── config-module.ts  # REFIX_MODULE route prefixes
+│   ├── @guards/          # Global guards (ApeSsoAuth)
+│   ├── @providers/       # Global providers (strategies)
+│   ├── @share/           # ShareModule (Global: Redis, Mail, Upload services)
+│   ├── client/           # ClientModule (authenticated member APIs)
+│   └── index.ts          # Re-exports all modules
+├── app.module.ts         # Root module
+└── main.ts               # Bootstrap (Swagger, pipes, filters, interceptors)
+```
+
+---
+
+## 🔧 `ape-nestjs-typeorm3-kit` API Reference
+
+### Controller Decorators
+
+| Decorator | Thay thế | Mô tả |
+|-----------|----------|-------|
+| `DefController(prefix)` | `@Controller` + `@ApiTags` | Tự động thêm Swagger ApiTags |
+| `DefGet(path, options?)` | `@Get` + `@ApiOperation` | GET endpoint + Swagger summary |
+| `DefPost(path, options?)` | `@Post` + `@ApiOperation` | POST endpoint + Swagger summary |
+| `DefPut(path, options?)` | `@Put` + `@ApiOperation` | PUT endpoint |
+| `DefPatch(path, options?)` | `@Patch` + `@ApiOperation` | PATCH endpoint |
+| `DefDelete(path, options?)` | `@Delete` + `@ApiOperation` | DELETE endpoint |
+
+**Method Options:**
+```typescript
+// DefGet options
+interface MethodGetOptions {
+  summary?: string;           // Swagger operation summary
+  statusCode?: HttpStatus;    // Response status code
+  responseType?: Type<unknown> | Function | [Function] | string;
+}
+// DefPost/Put/Patch/Delete options (extends MethodGetOptions)
+interface MethodOptions extends MethodGetOptions {
+  bodyType?: Type<unknown> | Function | [Function] | string;
+}
+```
+
+### Repository Decorators
+
+| Decorator | Mô tả |
+|-----------|-------|
+| `DefEntityRepository(Entity)` | Đăng ký Repository class cho Entity |
+| `InjectRepo(RepoClass)` | Inject repository vào constructor |
+
+### Module Decorators
+
+| Decorator | Mô tả |
+|-----------|-------|
+| `ChildModule(options)` | Tạo child module với `prefix` cho routing |
+| `DefRepositoryModule.forRootAsync()` | Auto-scan và đăng ký tất cả `*.repo.ts` |
+
+### Helpers & Utilities
+
+| API | Mô tả |
+|-----|-------|
+| `lazyLoadClasses(dir, suffixes)` | Auto-scan classes theo file suffix |
+| `configSwaggerDocument(app, doc, path)` | Setup Swagger UI |
+| `setupTransactionContext()` | Khởi tạo typeorm-transactional context |
+| `RepositoryWrapper<Entity>` | Base TypeORM Repository wrapper |
+| `DefTransaction(options?)` | Transaction decorator cho service methods |
+
+---
+
+## 🏗️ Architecture Patterns
+
+### URL Routing Convention
+
+```
+/api/{modulePrefix}/{controllerPrefix}/{methodPath}
+```
+
+Ví dụ: `ClientModule` (prefix: `client`) + `MemberAuthController` (prefix: `auth`) + `DefGet("me")`:
+```
+GET /api/client/auth/me
+```
+
+### Repository Inheritance Chain
+
+```
+TypeORM Repository
+  └── RepositoryWrapper<Entity>          (ape-nestjs-typeorm3-kit)
+       └── BaseRepository<Entity>        (domains/base.repo.ts)
+            └── BaseRepoPostgreSql<Entity>  (domains/base.repo.ts)
+                 └── PrimaryRepo<Entity>    (domains/primary/primary-base.repo.ts)
+                      └── MemberRepo        (domains/primary/member/member.repo.ts)
+```
+
+### Entity Inheritance
+
+```
+PrimaryBaseEntity                  (id, tenantId, createdDate, updatedDate, createdBy, updatedBy, version)
+  └── MemberEntity                 (@Entity('member'))
+  └── MemberAuthProviderEntity     (@Entity('member_auth_provider'))
+```
+
+---
+
+## 📝 Step-by-Step: Tạo Module Mới
+
+### Bước 1: Tạo Entity
+
+File: `src/domains/primary/{entity-name}/{entity-name}.entity.ts`
+
+```typescript
+import { Entity, Column } from 'typeorm';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PrimaryBaseEntity } from '~/domains/primary/primary-base.entity';
+
+@Entity('product')  // tên bảng trong database
+export class ProductEntity extends PrimaryBaseEntity {
+  @ApiProperty()
+  @Column({ type: 'varchar', length: 255 })
+  name: string;
+
+  @ApiPropertyOptional()
+  @Column({ type: 'decimal', precision: 18, scale: 2, default: 0 })
+  price: number;
+
+  @ApiPropertyOptional()
+  @Column({ type: 'varchar', length: 50, default: 'ACTIVE' })
+  status: string;
+}
+```
+
+### Bước 2: Tạo Repository
+
+File: `src/domains/primary/{entity-name}/{entity-name}.repo.ts`
+
+```typescript
+import { DefEntityRepository } from 'ape-nestjs-typeorm3-kit';
+import { PrimaryRepo } from '../primary-base.repo';
+import { ProductEntity } from './product.entity';
+
+@DefEntityRepository(ProductEntity)
+export class ProductRepo extends PrimaryRepo<ProductEntity> {
+  // Custom query methods nếu cần
+}
+```
+
+### Bước 3: Export từ domain index
+
+File: `src/domains/primary/index.ts` - Thêm dòng:
+
+```typescript
+export * from './product/product.entity';
+export * from './product/product.repo';
+```
+
+### Bước 4: Tạo DTO
+
+File: `src/modules/client/{feature}/dto/index.ts`
+
+```typescript
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsOptional, IsString, IsNumber } from 'class-validator';
+
+export class CreateProductDto {
+  @ApiProperty()
+  @IsNotEmpty()
+  @IsString()
+  name: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  price?: number;
+}
+
+export class UpdateProductDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  price?: number;
+}
+```
+
+### Bước 5: Tạo Service
+
+File: `src/modules/client/{feature}/{feature}.service.ts`
+
+```typescript
+import { Injectable } from '@nestjs/common';
+import { InjectRepo } from 'ape-nestjs-typeorm3-kit';
+import { ProductRepo, ProductEntity } from '~/domains/primary';
+import { BusinessException } from '~/@systems/exceptions';
+import { CreateProductDto, UpdateProductDto } from './dto';
+
+@Injectable()
+export class ProductService {
+  constructor(
+    @InjectRepo(ProductRepo) private productRepo: ProductRepo,
+  ) {}
+
+  async findAll() {
+    return this.productRepo.find();
+  }
+
+  async findById(id: string) {
+    const product = await this.productRepo.findOne({ where: { id } });
+    if (!product) {
+      throw new BusinessException('product.not_found');
+    }
+    return product;
+  }
+
+  async create(dto: CreateProductDto) {
+    return this.productRepo.save(dto);
+  }
+
+  async update(id: string, dto: UpdateProductDto) {
+    await this.findById(id); // kiểm tra tồn tại
+    await this.productRepo.update(id, dto);
+    return this.findById(id);
+  }
+
+  async remove(id: string) {
+    await this.findById(id);
+    await this.productRepo.delete(id);
+    return { success: true };
+  }
+}
+```
+
+### Bước 6: Tạo Controller
+
+File: `src/modules/client/{feature}/{feature}.controller.ts`
+
+```typescript
+import { Body, Param, Query } from '@nestjs/common';
+import { UseGuards } from '@nestjs/common';
+import { DefController, DefGet, DefPost, DefPut, DefDelete } from 'ape-nestjs-typeorm3-kit';
+import { ClientAuthGuard } from '~/modules/client/@guards/client-auth/client-auth.guard';
+import { ProductService } from './product.service';
+import { CreateProductDto, UpdateProductDto } from './dto';
+
+@UseGuards(ClientAuthGuard)
+@DefController('products')
+export class ProductController {
+  constructor(private readonly productService: ProductService) {}
+
+  @DefGet('', { summary: 'Lấy danh sách sản phẩm' })
+  findAll() {
+    return this.productService.findAll();
+  }
+
+  @DefGet(':id', { summary: 'Lấy chi tiết sản phẩm' })
+  findById(@Param('id') id: string) {
+    return this.productService.findById(id);
+  }
+
+  @DefPost('', { summary: 'Tạo sản phẩm mới', bodyType: CreateProductDto })
+  create(@Body() dto: CreateProductDto) {
+    return this.productService.create(dto);
+  }
+
+  @DefPut(':id', { summary: 'Cập nhật sản phẩm', bodyType: UpdateProductDto })
+  update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
+    return this.productService.update(id, dto);
+  }
+
+  @DefDelete(':id', { summary: 'Xóa sản phẩm' })
+  remove(@Param('id') id: string) {
+    return this.productService.remove(id);
+  }
+}
+```
+
+### Không cần đăng ký thủ công!
+
+`ClientModule` sử dụng `lazyLoadClasses` để tự động scan tất cả `*.controller.ts` và `*.service.ts`:
+
+```typescript
+// src/modules/client/index.ts
+const controllers = lazyLoadClasses(__dirname, ['.controller']);
+const services = lazyLoadClasses(__dirname, ['.service']);
+
+@ChildModule({
+  prefix: REFIX_MODULE.client,
+  imports: [PrimaryRepoModule, ClientAuthModule],
+  providers: [...services],
+  controllers: [...controllers],
+})
+export class ClientModule implements NestModule { ... }
+```
+
+> ⚡ Chỉ cần đặt file đúng trong `src/modules/client/` → tự động được load.
+
+---
+
+## 🔑 Key Conventions
+
+### Naming Conventions
+
+| Type | Pattern | Ví dụ |
+|------|---------|-------|
+| Entity | `{name}.entity.ts` | `product.entity.ts` |
+| Repository | `{name}.repo.ts` | `product.repo.ts` |
+| Service | `{name}.service.ts` | `product.service.ts` |
+| Controller | `{name}.controller.ts` | `product.controller.ts` |
+| DTO | `dto/index.ts` | `dto/index.ts` |
+| Enum | `{name}.enum.ts` | `member.enum.ts` |
+| Guard | `{name}.guard.ts` | `client-auth.guard.ts` |
+| Middleware | `{name}.middleware.ts` | `client.middleware.ts` |
+
+### Import Conventions
+
+```typescript
+// Luôn dùng path alias ~/ thay vì relative path cho cross-module imports
+import { MemberRepo } from '~/domains/primary';
+import { BusinessException } from '~/@systems/exceptions';
+import { configEnv } from '~/@config/env';
+```
+
+### Module Prefixes (URL routing)
+
+```typescript
+// src/modules/config-module.ts
+export const REFIX_MODULE = {
+  client: 'client',     // /api/client/...
+  publics: 'publics',   // /api/publics/...
+  share: 'share',       // /api/share/...
+};
+```
+
+### Tạo Module Mới (top-level)
+
+Nếu cần tạo module mới ngoài `client` (ví dụ: `admin`):
+
+1. Tạo thư mục `src/modules/admin/`
+2. Tạo `src/modules/admin/index.ts`:
+
+```typescript
+import { MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { ChildModule, lazyLoadClasses } from 'ape-nestjs-typeorm3-kit';
+import { REFIX_MODULE } from '../config-module';
+import { PrimaryRepoModule } from '~/domains/primary/primary-repo.module';
+
+const controllers = lazyLoadClasses(__dirname, ['.controller']);
+const services = lazyLoadClasses(__dirname, ['.service']);
+
+@ChildModule({
+  prefix: 'admin',  // hoặc thêm vào REFIX_MODULE
+  imports: [PrimaryRepoModule],
+  providers: [...services],
+  controllers: [...controllers],
+})
+export class AdminModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {}
+}
+```
+
+3. Export từ `src/modules/index.ts`:
+```typescript
+export * from './client';
+export * from './@share';
+export * from './admin';  // thêm dòng này
+```
+
+---
+
+## 🗃️ BaseRepository Methods
+
+`BaseRepository` và `BaseRepoPostgreSql` cung cấp các methods tiện ích:
+
+| Method | Mô tả |
+|--------|-------|
+| `save(entity)` | Lưu entity (auto reload) |
+| `saves(entities)` | Lưu nhiều entities (chunk 10000) |
+| `findOrCreate(value, options)` | Tìm hoặc tạo mới |
+| `findPagination(options, pageRequest)` | Phân trang với TypeORM FindOptions |
+| `findPaginationByTenant(options, pageRequest)` | Phân trang tự động filter tenantId |
+| `findOneByTenant(options)` | Find one tự động filter tenantId |
+| `findByTenant(options)` | Find all tự động filter tenantId |
+| `queryPagination(sql, pageRequest)` | Phân trang với raw SQL |
+| `pageQueryMaxTotal(sql, pageRequest, maxTotal)` | Phân trang có giới hạn total |
+| `queryOne(sql, params)` | Query raw SQL trả về 1 record |
+| `queryOneOrFail(sql, params)` | Query raw SQL, throw nếu không có |
+
+---
+
+## 🔒 Transaction Support
+
+```typescript
+import { DefTransaction } from 'ape-nestjs-typeorm3-kit';
+
+@Injectable()
+export class OrderService {
+  @DefTransaction()
+  async createOrder(dto: CreateOrderDto) {
+    // Tất cả operations trong method này chạy trong 1 transaction
+    const order = await this.orderRepo.save(dto);
+    await this.orderItemRepo.saves(dto.items);
+    return order;
+  }
+}
+```
+
+---
+
+## 📌 Checklist tạo feature mới
+
+```
+[ ] 1. Tạo Entity      → src/domains/primary/{name}/{name}.entity.ts
+[ ] 2. Tạo Repository   → src/domains/primary/{name}/{name}.repo.ts
+[ ] 3. Export domain     → src/domains/primary/index.ts
+[ ] 4. Tạo DTO          → src/modules/client/{feature}/dto/index.ts
+[ ] 5. Tạo Service      → src/modules/client/{feature}/{feature}.service.ts
+[ ] 6. Tạo Controller   → src/modules/client/{feature}/{feature}.controller.ts
+[ ] 7. Test Swagger      → http://localhost:3000/swagger
+```

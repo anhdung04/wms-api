@@ -1,0 +1,101 @@
+import "reflect-metadata";
+import "extensionsjs";
+import * as dotenv from "dotenv";
+dotenv.config();
+import { NestFactory, Reflector } from "@nestjs/core";
+import { AppModule } from "./app.module";
+import { GLOBAL_PREFIX } from "./common/constants";
+import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
+import { ValidatePipe } from "./@systems/pipe";
+import * as express from "express";
+import { ClassSerializerInterceptor, INestApplication } from "@nestjs/common";
+
+import { configEnv } from "./@config/env";
+import { HttpExceptionFilter, TypeOrmFilter } from "./@systems/exceptions";
+import { ApiException } from "./@systems/exceptions";
+import {
+  configSwaggerDocument,
+  setupTransactionContext,
+} from "ape-nestjs-typeorm3-kit";
+import { I18nService, I18nValidationExceptionFilter } from "nestjs-i18n";
+import { ResolvePromisesInterceptor } from "./@systems/interceptors/serializer.interceptor";
+import { NestExpressApplication } from "@nestjs/platform-express";
+import { LoggingInterceptor } from "./@systems/interceptors";
+
+const configSwagger = (app: INestApplication) => {
+  const { SWAGGER_TITLE, SWAGGER_DESCRIPTION, SWAGGER_VERSION } = configEnv();
+  const options = new DocumentBuilder()
+    .setTitle(SWAGGER_TITLE)
+    .setDescription(SWAGGER_DESCRIPTION)
+    .setVersion(SWAGGER_VERSION)
+    .addSecurity("bearer", {
+      type: "http",
+      scheme: "bearer",
+      bearerFormat: "JWT",
+    })
+    .build();
+
+  const document = SwaggerModule.createDocument(app, options, {
+    // extraModels: [PageResponse]
+  });
+  configSwaggerDocument(app, document, "swagger");
+};
+
+const bootstrap = async () => {
+  setupTransactionContext();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const port = process.env.PORT || 3000;
+
+  //#region Common config
+  app.enableCors({ origin: "*" });
+  app.setGlobalPrefix(GLOBAL_PREFIX.API);
+  app.useGlobalPipes(
+    new ValidatePipe({
+      whitelist: false, // Chỉ giữ lại các field có trong DTO
+      forbidNonWhitelisted: false, // Chặn field không có trong DTO
+      transform: true, // Chuyển đổi kiểu dữ liệu tự động
+    }),
+  );
+  app.useGlobalFilters(new I18nValidationExceptionFilter());
+  app.useGlobalInterceptors(
+    // ResolvePromisesInterceptor is used to resolve promises in responses because class-transformer can't do it
+    // https://github.com/typestack/class-transformer/issues/549
+    new ResolvePromisesInterceptor(),
+    new ClassSerializerInterceptor(app.get(Reflector)),
+  );
+  const i18n = app.get(I18nService) as any;
+  app.useGlobalFilters(new HttpExceptionFilter(i18n), new TypeOrmFilter(i18n));
+  app.use(
+    (
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      const { REQUEST_TIMEOUT = 30 * 60 * 1000 } = configEnv();
+      res.setTimeout(REQUEST_TIMEOUT, () => {
+        next(new ApiException("REQUEST TIMEOUT"));
+      });
+      next();
+    },
+  );
+
+  //#endregion
+  configSwagger(app);
+
+  // app.useStaticAssets(join(__dirname, '..', 'public'));
+  // app.setBaseViewsDir(join(__dirname, '../views'));
+  // app.setViewEngine('hbs');
+
+  app.useGlobalInterceptors(new LoggingInterceptor());
+
+  await app.listen(port);
+
+  console.log(
+    `Server start on port ${port}. Open http://localhost:${port} to see results`,
+  );
+  console.log(`API DOCUMENT Open http://localhost:${port}/swagger`);
+  console.log(`API DOCUMENT JSON Open http://localhost:${port}/swagger-json`);
+  console.log("TIMEZONE: ", process.env.TZ);
+};
+
+bootstrap();

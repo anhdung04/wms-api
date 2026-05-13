@@ -1,0 +1,6 @@
+---
+description: Enforce local agents skills for api source
+alwaysApply: true
+---
+
+Always follow rules in ./.agents/skills/ for any backend logic in this directory.

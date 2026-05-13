@@ -1,0 +1,116 @@
+---
+alwaysApply: true
+---
+
+# Quy tắc Cursor cho dự án Ape WMS API (NestJS)
+
+# Những quy tắc này sẽ được áp dụng trong mọi tương tác với AI để tạo/sửa code.
+
+### 1) Cấu trúc thư mục & Module
+
+- Luôn tuân thủ chuẩn NestJS và kiến trúc hiện tại của repo:
+  - Mã nguồn chính ở `src/`
+  - Mỗi cụm tính năng đặt dưới `src/modules/<module-scope>/<feature>/`
+  - Sử dụng cơ chế lazy-load controllers/services:
+    - Mỗi scope `src/modules/<module-scope>/index.ts` sử dụng `ChildModule` và `lazyLoadClasses(__dirname, ['.controller'])`, `['.service']` (từ `ape-nestjs-typeorm3-kit`).
+    - Module scope phải khai báo `prefix` theo `REFIX_MODULE` trong `src/modules/config-module.ts`.
+  - Mỗi feature có ít nhất:
+    - `<feature>.controller.ts`
+    - `<feature>.service.ts`
+    - Thư mục con `dto/` cho DTOs
+  - Không tự ý thêm thủ công vào mảng `controllers/providers` của module scope; hãy đặt đúng đuôi file và đúng thư mục để `lazyLoadClasses` tự nhận diện.
+
+### 2) Quy tắc đặt tên
+
+- Class: PascalCase (ví dụ: `InboundService`, `SupplierController`).
+- Biến/Hàm/Phương thức: camelCase (ví dụ: `getInboundDetail`).
+- Controller: đuôi `.controller.ts` và class dạng `XxxController`.
+- Service: đuôi `.service.ts` và class dạng `XxxService`.
+- DTO: hậu tố `Dto` (ví dụ: `CreateProductDto`, `UpdateProductDto extends PartialType(CreateProductDto)`).
+- Entity: hậu tố `Entity` và file `.entity.ts` (ví dụ: `ProductEntity` tại `src/domains/primary/.../*.entity.ts`).
+- Repository: hậu tố `Repo` và file `.repo.ts` (ví dụ: `ProductRepo`), dùng decorator `@DefEntityRepository(Entity)` và `extends PrimaryRepo<Entity>`.
+- Enum namespace: dùng từ `src/common/enums` theo pattern `NSXxx` (ví dụ: `NSProduct.EStatus`).
+
+### 3) Controller & Decorators (Def\*)
+
+- Sử dụng các decorator tuỳ biến từ `ape-nestjs-typeorm3-kit` thay cho decorator thuần NestJS khi tạo API:
+  - `@DefController('route')` thay cho `@Controller`.
+  - `@DefGet()`, `@DefPost()`, `@DefPut()`, `@DefPatch()`, `@DefDelete()` thay cho `@Get/@Post/...`.
+- Dùng các decorator NestJS tiêu chuẩn cho tham số: `@Body()`, `@Param()`, `@Query()`, `@Req()`, `@Res()` khi cần.
+- Áp dụng guard khi cần:
+  - `@UseGuards(ClientAuthGuard)` cho endpoint yêu cầu JWT client.
+  - `@UseGuards(ApeSsoAuthGuard)` cho luồng SSO Ape khi phù hợp.
+- Swagger:
+  - Khai báo `@ApiProperty`, `@ApiPropertyOptional` trong DTOs.
+  - Thêm `@ApiBearerAuth('bearer')` với endpoint/controller yêu cầu auth.
+
+### 4) Service & DI
+
+- Ưu tiên Dependency Injection qua constructor, không `new` trực tiếp.
+- Khi thao tác dữ liệu, inject repository thông qua:
+  - `@InjectRepo(XxxRepo)` từ `ape-nestjs-typeorm3-kit` vào service.
+  - Không sử dụng `getRepository` trực tiếp.
+- Tách rõ logic domain trong service; controller chỉ nhận/validate dữ liệu và ủy quyền sang service.
+
+### 5) DTOs, Validation, Serialization
+
+- Luôn định nghĩa DTOs bằng class, không dùng interface cho payload.
+- Dùng `class-validator` + `class-transformer` (`@IsString`, `@IsEnum`, `@IsOptional`, ...).
+- Dùng `PartialType(CreateXxxDto)` cho DTO update.
+- Tận dụng `PageRequest` (từ `src/@systems/utils`) cho API danh sách nếu có phân trang.
+- Dùng `PrimaryDto` (từ `src/@dto`) khi chỉ yêu cầu `id` chuẩn UUID.
+- Hệ thống đã cấu hình Global Pipes (`ValidatePipe` với `transform=true`), Interceptors (serializer), Filters (HTTP/TypeORM) — không cần lặp lại ở từng controller trừ khi override.
+
+### 6) CSDL, Entity & Repository (TypeORM)
+
+- Dự án dùng TypeORM, cấu hình tại `src/databases/primary.database.ts` và helper `src/databases/helper`.
+- Entities: `src/domains/primary/**/ *.entity.ts`; tên class `XxxEntity`.
+- Repositories: `src/domains/primary/**/ *.repo.ts`:
+  - `@DefEntityRepository(XxxEntity)` và `export class XxxRepo extends PrimaryRepo<XxxEntity> {}`.
+  - Được gom tại `PrimaryRepoModule` và import vào module scope khi cần (ví dụ: `ClientModule` dùng `PrimaryRepoModule`).
+- Không viết SQL thô trong service; ưu tiên phương thức repo/ORM hoặc mở rộng repo có kiểm soát.
+- Transaction: hệ thống đã tích hợp `typeorm-transactional`; dùng theo chuẩn khi cần.
+
+### 7) Middleware, Context & I18n
+
+- `ContextMiddleware` và `LoggerMiddleware` đã áp dụng toàn cục trong `AppModule`.
+- Sử dụng `RequestContext` từ `src/@core/context` khi cần truy xuất thông tin request.
+- I18n được cấu hình toàn cục; ưu tiên dùng message có key i18n nếu phù hợp.
+
+### 8) Xử lý lỗi
+
+- Mặc định để Global Filters xử lý (HTTP, TypeORM, I18n validation).
+- Khi cần chủ động, ném các exception chuẩn của NestJS (`NotFoundException`, `BadRequestException`, ...). Tránh `throw new Error()` vô danh.
+
+### 9) Bảo mật & Xác thực
+
+- Sử dụng `Passport` + `JWT` (đăng ký global) cho auth client; guard `ClientAuthGuard`.
+- Sử dụng `ApeSsoAuthGuard`/`ApeSsoStrategy` cho SSO Ape (OAuth2) khi cần.
+- Swagger đã khai báo bearer; endpoint yêu cầu auth nên thêm `@ApiBearerAuth('bearer')`.
+
+### 10) Best practices bổ sung
+
+- Không sửa `main.ts` (pipes, filters, interceptors, swagger) nếu không có yêu cầu rõ ràng.
+- Không phá vỡ cơ chế `lazyLoadClasses` của module scope.
+- Giữ nguyên convention về prefix route theo `REFIX_MODULE`.
+- Tuân thủ TypeScript type safety; tránh `any`. Khai báo kiểu trả về cho public API.
+- Ưu tiên early-return; tránh try/catch dư thừa. Nếu catch, xử lý có chủ đích.
+
+### 11) Mẫu tối thiểu khi tạo feature mới (trong `src/modules/client/<feature>/`)
+
+- `<feature>.controller.ts`
+  - `@DefController('<route>')`
+  - Handlers dùng `@DefGet/@DefPost/...` + DTOs + guard khi cần
+- `<feature>.service.ts`
+  - Inject `XxxRepo` qua `@InjectRepo`
+  - Cài đặt nghiệp vụ; không truy cập trực tiếp Express req/res
+- `dto/*.dto.ts`
+  - `CreateXxxDto`, `UpdateXxxDto extends PartialType(CreateXxxDto)`
+
+### 12) Những điều KHÔNG được làm
+
+- Không phá vỡ cấu trúc thư mục hiện tại.
+- Không đổi tên file/class lệch convention (controller/service/dto/entity/repo).
+- Không đăng ký thủ công controller/service vào module scope khi dùng `lazyLoadClasses`.
+- Không dùng SQL thô trong service trừ khi thực sự cần và đã review.
+- Không bắt ngoại lệ rồi bỏ qua; để global filters xử lý hoặc ném exception chuẩn.
