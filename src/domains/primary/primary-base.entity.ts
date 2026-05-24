@@ -18,6 +18,11 @@ export class PrimaryBaseEntity {
 
   @Index()
   @ApiProperty()
+  @Column("uuid", { nullable: true })
+  tenantId: string;
+
+  @Index()
+  @ApiProperty()
   @CreateDateColumn()
   createdDate?: Date;
 
