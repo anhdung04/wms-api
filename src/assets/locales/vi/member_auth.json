@@ -2,7 +2,9 @@
    "login": {
       "error": {
          "member_not_existed": "Tài khoản không tồn tại",
-         "wrong_password": "Mật khẩu không chính xác"
+         "wrong_password": "Mật khẩu không chính xác",
+         "locked": "Tài khoản đã bị khóa",
+         "inactive": "Tài khoản chưa được kích hoạt"
       }
    },
    "register": {

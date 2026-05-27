@@ -41,6 +41,8 @@ export type I18nTranslations = {
             "error": {
                 "member_not_existed": string;
                 "wrong_password": string;
+                "locked": string;
+                "inactive": string;
             };
         };
         "register": {
