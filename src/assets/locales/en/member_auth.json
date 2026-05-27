@@ -2,7 +2,9 @@
    "login": {
       "error": {
          "member_not_existed": "Member not existed",
-         "wrong_password": "Wrong password"
+         "wrong_password": "Wrong password",
+         "locked": "Account is locked",
+         "inactive": "Account is inactive"
       }
    },
    "register": {
