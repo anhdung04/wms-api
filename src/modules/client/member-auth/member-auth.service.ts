@@ -212,4 +212,13 @@ export class MemberAuthService {
 
     return this.makeAuthResponse(member);
   }
+  async getMemberSessionInfo(id: string): Promise<MemberEntity> {
+    const memberInDb = await this.memberRepo.findOne({
+      where: { id },
+    });
+
+    if (!memberInDb) return null;
+    const safeMember = this.clearPrivateMemberData(memberInDb) as MemberEntity;
+    return safeMember;
+  }
 }
