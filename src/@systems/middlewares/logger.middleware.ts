@@ -1,20 +1,25 @@
-import { Injectable, NestMiddleware } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { Injectable, Logger, NestMiddleware } from "@nestjs/common";
+import { Request, Response } from "express";
+import { RequestContext } from "~/@core/context";
+import { REQUEST_ID_ATTR } from "~/common/constants/key-header";
 
 @Injectable()
 export class LoggerMiddleware implements NestMiddleware {
+  private readonly logger = new Logger("HTTP");
+
   use(req: Request, res: Response, next: Function) {
-    console.log('---------LoggerMiddleware----------');
-    if (req.body) {
-      //  console.log("[BODY] ", JSON.stringify(req.body));
-    }
-    if (req.params) {
-      //  console.log("[PARAMS] ", JSON.stringify(req.params));
-    }
-    if (req.query) {
-      //  console.log("[QUERY] ", JSON.stringify(req.query));
-    }
-    console.log('-------------------');
+    const requestId =
+      RequestContext.getAttribute<string>(REQUEST_ID_ATTR) || "-";
+    const { method, originalUrl } = req;
+
+    this.logger.log(`[${requestId}] → ${method} ${originalUrl}`);
+
+    res.on("finish", () => {
+      this.logger.log(
+        `[${requestId}] ← ${method} ${originalUrl} ${res.statusCode}`,
+      );
+    });
+
     next();
   }
 }

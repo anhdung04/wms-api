@@ -10,6 +10,8 @@ import { ContextMiddleware, LoggerMiddleware } from "./@systems/middlewares";
 import { JwtModule } from "@nestjs/jwt";
 import { ScheduleModule } from "@nestjs/schedule";
 import { SharedCacheModule } from "./modules/@share/cache.module";
+import { ShareModule } from "./modules/@share";
+import { PlatformModule } from "./modules/platform/platform.module";
 import {
   AcceptLanguageResolver,
   HeaderResolver,
@@ -19,6 +21,7 @@ import {
 import { join } from "path";
 import { databases } from "./databases";
 import { PassportModule } from "@nestjs/passport";
+
 const { JWT_EXPIRY, JWT_SECRET } = configEnv();
 
 const globalModules = [
@@ -29,6 +32,8 @@ const globalModules = [
   }),
   ScheduleModule.forRoot(),
   SharedCacheModule,
+  ShareModule,
+  PlatformModule,
   I18nModule.forRootAsync({
     useFactory: () => ({
       fallbackLanguage: "vi",
@@ -43,7 +48,9 @@ const globalModules = [
   }),
   PassportModule,
 ];
+
 const modules = Object.values(allModules);
+
 @Module({ imports: [...databases, ...globalModules, ...modules] })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
