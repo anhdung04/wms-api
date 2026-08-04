@@ -215,10 +215,56 @@ export class MemberAuthService {
   async getMemberSessionInfo(id: string): Promise<MemberEntity> {
     const memberInDb = await this.memberRepo.findOne({
       where: { id },
+      relations: { roles: true, warehouseMembers: true },
     });
 
     if (!memberInDb) return null;
     const safeMember = this.clearPrivateMemberData(memberInDb) as MemberEntity;
     return safeMember;
+  }
+
+  /**
+   * Logout: revoke the given refresh token for this member.
+   * Access token remains until expiry (stateless JWT).
+   */
+  async logout(memberId: string, rawRefreshToken: string): Promise<{ ok: true }> {
+    const tokenRecords = await this.refreshTokenRepo.find({
+      where: {
+        memberId,
+        revokedAt: IsNull(),
+      },
+      order: { createdDate: "DESC" },
+      take: 20,
+    });
+
+    const matched = await this.findMatchingRefreshTokenRecord(
+      rawRefreshToken,
+      tokenRecords,
+    );
+    if (!matched) {
+      throw new UnauthorizedException(
+        "Refresh token đã bị thu hồi hoặc không tồn tại",
+      );
+    }
+
+    await this.refreshTokenRepo.update(matched.id, {
+      revokedAt: new Date(),
+    });
+
+    return { ok: true };
+  }
+
+  /** Revoke all active refresh tokens for a member (force logout everywhere). */
+  async revokeAllTokens(memberId: string): Promise<{ revoked: number }> {
+    const active = await this.refreshTokenRepo.find({
+      where: { memberId, revokedAt: IsNull() },
+    });
+    if (!active.length) return { revoked: 0 };
+
+    await this.refreshTokenRepo.update(
+      { memberId, revokedAt: IsNull() },
+      { revokedAt: new Date() },
+    );
+    return { revoked: active.length };
   }
 }

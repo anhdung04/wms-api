@@ -41,6 +41,12 @@ export class RefreshTokenReq {
   refreshToken: string
 }
 
+export class LogoutReq {
+  @ApiProperty({ description: 'Refresh token to revoke (current session)' })
+  @IsNotEmpty()
+  refreshToken: string
+}
+
 export class ClientSessionDto {
   @ApiProperty()
   @IsNotEmpty()

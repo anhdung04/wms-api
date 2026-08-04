@@ -1,3 +1,4 @@
+import { DataSourceOptions } from "typeorm";
 import { parserHelper } from "~/common/helpers/parser.helper";
 
 export function configEnv() {
@@ -5,7 +6,7 @@ export function configEnv() {
     PORT: Number(process.env.PORT),
     TZ: process.env.TZ,
     REQUEST_TIMEOUT: Number(process.env.REQUEST_TIMEOUT),
-    DB_PRIMARY_TYPE: process.env.DB_PRIMARY_TYPE,
+    DB_PRIMARY_TYPE: process.env.DB_PRIMARY_TYPE as DataSourceOptions["type"],
     DB_PRIMARY_HOST: process.env.DB_PRIMARY_HOST,
     DB_PRIMARY_PORT: Number(process.env.DB_PRIMARY_PORT),
     DB_PRIMARY_USERNAME: process.env.DB_PRIMARY_USERNAME,
@@ -51,5 +52,5 @@ export function configEnv() {
     SQS_SECRET_ACCESS_KEY: process.env.SQS_SECRET_ACCESS_KEY,
     // REDIS CONFIG
     REDIS_URL: process.env.REDIS_URL,
-  } as NodeJS.ProcessEnv;
+  };
 }

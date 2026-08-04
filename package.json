@@ -19,7 +19,8 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "compose:up": "docker compose -f docker/docker-compose.yml up --build",
-    "compose:down": "docker compose -f docker/docker-compose.yml down"
+    "compose:down": "docker compose -f docker/docker-compose.yml down",
+    "seed:admin": "ts-node --transpile-only -r tsconfig-paths/register src/scripts/seed-admin.ts"
   },
   "dependencies": {
     "@keyv/redis": "^5.1.6",
