@@ -39,15 +39,18 @@ src/
 │       ├── primary-base.entity.ts  # PrimaryBaseEntity (id, tenantId, audit fields)
 │       ├── primary-base.repo.ts    # PrimaryRepo<Entity>
 │       ├── primary-repo.module.ts  # DefRepositoryModule registration
-│       ├── member/                 # Member entity + repo
-│       ├── member-auth-provider/   # MemberAuthProvider entity + repo
+│       ├── member/                 # Member entity + repo (+ roles M2M)
+│       ├── member-auth/            # RefreshToken entity + repo
+│       ├── role/                   # Role + permissionCodes (jsonb)
+│       ├── warehouse-member/       # Skeleton member↔warehouse (UUID only)
 │       └── index.ts               # Re-exports all entities & repos
 ├── modules/              # ⭐ Feature modules
 │   ├── config-module.ts  # REFIX_MODULE route prefixes
 │   ├── @guards/          # Global guards (ApeSsoAuth)
 │   ├── @providers/       # Global providers (strategies)
 │   ├── @share/           # ShareModule (Global: Redis, Mail, Upload services)
-│   ├── client/           # ClientModule (authenticated member APIs)
+│   ├── platform/         # Health + Prometheus metrics
+│   ├── client/           # ClientModule (auth, RBAC, roles, members)
 │   └── index.ts          # Re-exports all modules
 ├── app.module.ts         # Root module
 └── main.ts               # Bootstrap (Swagger, pipes, filters, interceptors)

@@ -2,15 +2,14 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   Column,
   Entity,
-  JoinColumn,
   JoinTable,
   ManyToMany,
-  ManyToOne,
   OneToMany,
-  Index,
 } from "typeorm";
 import { NSMember } from "~/common/enums";
 import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
+import { RoleEntity } from "../role/role.entity";
+import { WarehouseMemberEntity } from "../warehouse-member/warehouse-member.entity";
 
 @Entity("member")
 export class MemberEntity extends PrimaryBaseEntity {
@@ -37,4 +36,15 @@ export class MemberEntity extends PrimaryBaseEntity {
   @ApiProperty()
   @Column({ type: "varchar", default: NSMember.EStatus.ACTIVE })
   status: NSMember.EStatus;
+
+  @ManyToMany(() => RoleEntity, (role) => role.members)
+  @JoinTable({
+    name: "member_roles",
+    joinColumn: { name: "memberId", referencedColumnName: "id" },
+    inverseJoinColumn: { name: "roleId", referencedColumnName: "id" },
+  })
+  roles: RoleEntity[];
+
+  @OneToMany(() => WarehouseMemberEntity, (wm) => wm.member)
+  warehouseMembers: WarehouseMemberEntity[];
 }
