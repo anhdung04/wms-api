@@ -2,13 +2,18 @@ import "reflect-metadata";
 import "extensionsjs";
 import * as dotenv from "dotenv";
 dotenv.config();
+
 import { NestFactory, Reflector } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { GLOBAL_PREFIX } from "./common/constants";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { ValidatePipe } from "./@systems/pipe";
 import * as express from "express";
-import { ClassSerializerInterceptor, INestApplication } from "@nestjs/common";
+import {
+  ClassSerializerInterceptor,
+  INestApplication,
+  RequestMethod,
+} from "@nestjs/common";
 
 import { configEnv } from "./@config/env";
 import { HttpExceptionFilter, TypeOrmFilter } from "./@systems/exceptions";
@@ -20,7 +25,11 @@ import {
 import { I18nService, I18nValidationExceptionFilter } from "nestjs-i18n";
 import { ResolvePromisesInterceptor } from "./@systems/interceptors/serializer.interceptor";
 import { NestExpressApplication } from "@nestjs/platform-express";
-import { LoggingInterceptor } from "./@systems/interceptors";
+import {
+  LoggingInterceptor,
+  MetricsInterceptor,
+} from "./@systems/interceptors";
+import { MetricsService } from "./modules/platform/metrics.service";
 
 const configSwagger = (app: INestApplication) => {
   const { SWAGGER_TITLE, SWAGGER_DESCRIPTION, SWAGGER_VERSION } = configEnv();
@@ -35,36 +44,43 @@ const configSwagger = (app: INestApplication) => {
     })
     .build();
 
-  const document = SwaggerModule.createDocument(app, options, {
-    // extraModels: [PageResponse]
-  });
+  const document = SwaggerModule.createDocument(app, options, {});
   configSwaggerDocument(app, document, "swagger");
 };
 
 const bootstrap = async () => {
   setupTransactionContext();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  const port = process.env.PORT || 3000;
+  const { PORT = 4001 } = configEnv();
+  const port = Number(PORT) || 4001;
 
-  //#region Common config
   app.enableCors({ origin: "*" });
-  app.setGlobalPrefix(GLOBAL_PREFIX.API);
+  app.setGlobalPrefix(GLOBAL_PREFIX.API, {
+    exclude: [
+      { path: "health", method: RequestMethod.ALL },
+      { path: "health/(.*)", method: RequestMethod.ALL },
+      { path: "metrics", method: RequestMethod.ALL },
+    ],
+  });
+
   app.useGlobalPipes(
     new ValidatePipe({
-      whitelist: false, // Chỉ giữ lại các field có trong DTO
-      forbidNonWhitelisted: false, // Chặn field không có trong DTO
-      transform: true, // Chuyển đổi kiểu dữ liệu tự động
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
     }),
   );
   app.useGlobalFilters(new I18nValidationExceptionFilter());
   app.useGlobalInterceptors(
-    // ResolvePromisesInterceptor is used to resolve promises in responses because class-transformer can't do it
-    // https://github.com/typestack/class-transformer/issues/549
     new ResolvePromisesInterceptor(),
     new ClassSerializerInterceptor(app.get(Reflector)),
+    new LoggingInterceptor(),
+    new MetricsInterceptor(app.get(MetricsService)),
   );
+
   const i18n = app.get(I18nService) as any;
   app.useGlobalFilters(new HttpExceptionFilter(i18n), new TypeOrmFilter(i18n));
+
   app.use(
     (
       req: express.Request,
@@ -72,30 +88,22 @@ const bootstrap = async () => {
       next: express.NextFunction,
     ) => {
       const { REQUEST_TIMEOUT = 30 * 60 * 1000 } = configEnv();
-      res.setTimeout(REQUEST_TIMEOUT, () => {
+      res.setTimeout(Number(REQUEST_TIMEOUT), () => {
         next(new ApiException("REQUEST TIMEOUT"));
       });
       next();
     },
   );
 
-  //#endregion
   configSwagger(app);
-
-  // app.useStaticAssets(join(__dirname, '..', 'public'));
-  // app.setBaseViewsDir(join(__dirname, '../views'));
-  // app.setViewEngine('hbs');
-
-  app.useGlobalInterceptors(new LoggingInterceptor());
 
   await app.listen(port);
 
-  console.log(
-    `Server start on port ${port}. Open http://localhost:${port} to see results`,
-  );
-  console.log(`API DOCUMENT Open http://localhost:${port}/swagger`);
-  console.log(`API DOCUMENT JSON Open http://localhost:${port}/swagger-json`);
-  console.log("TIMEZONE: ", process.env.TZ);
+  console.log(`Server start on port ${port}. http://localhost:${port}`);
+  console.log(`Swagger: http://localhost:${port}/swagger`);
+  console.log(`Health:  http://localhost:${port}/health/ready`);
+  console.log(`Metrics: http://localhost:${port}/metrics`);
+  console.log("TIMEZONE:", process.env.TZ);
 };
 
 bootstrap();
