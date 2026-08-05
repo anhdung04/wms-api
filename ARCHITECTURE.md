@@ -42,9 +42,10 @@ src/
 │       ├── member/                 # Member entity + repo (+ roles M2M)
 │       ├── member-auth/            # RefreshToken entity + repo
 │       ├── role/                   # Role + permissionCodes (jsonb)
-│       ├── warehouse/              # Warehouse root
-│       ├── zone/ aisle/ rack/ level/ location/  # Topology hierarchy
-│       ├── warehouse-member/       # Member↔warehouse assignment (scope)
+│       ├── warehouse/ zone/ aisle/ rack/ level/ location/
+│       ├── warehouse-member/
+│       ├── product/ uom/ product-packaging/ category/
+│       ├── supplier/ customer/ carrier/
 │       └── index.ts               # Re-exports all entities & repos
 ├── modules/              # ⭐ Feature modules
 │   ├── config-module.ts  # REFIX_MODULE route prefixes
@@ -52,7 +53,7 @@ src/
 │   ├── @providers/       # Global providers (strategies)
 │   ├── @share/           # ShareModule (Global: Redis, Mail, Upload services)
 │   ├── platform/         # Health + Prometheus metrics
-│   ├── client/           # Auth, RBAC, roles, members, warehouse topology
+│   ├── client/           # Auth, RBAC, topology, catalog
 │   └── index.ts          # Re-exports all modules
 ├── app.module.ts         # Root module
 └── main.ts               # Bootstrap (Swagger, pipes, filters, interceptors)
@@ -482,3 +483,21 @@ Hierarchy: **Warehouse → Zone → Aisle → Rack → Level → Location**
 | Assign access | `POST /api/client/warehouses/:id/members` |
 
 Demo: create WH→…→Location as admin; assign a `TENANT_USER` via members; login as that user and confirm other warehouses return business error.
+
+---
+
+## 📦 M4 — Catalog (Master Data)
+
+Tenant-scoped master data for inventory/inbound later. **Not** warehouse-scoped.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| UOM | `/api/client/uoms` | `SETTING_UOM.*` |
+| Category | `/api/client/categories` | `SETTING_CATEGORY.*` |
+| Product | `/api/client/products` | `SETTING_PRODUCT.*` |
+| Packaging | `/api/client/product-packaging` | `SETTING_PRODUCT_PACKAGING.*` |
+| Supplier / Customer / Carrier | `/api/client/suppliers\|customers\|carriers` | matching `SETTING_*` |
+
+Rules: unique `sku` / `code` / `abbreviation` **per tenant**; product requires valid `baseUomId`; packaging unique `(productId, uomId)` per tenant.
+
+Demo: UOM → Category → Product → Packaging; create Supplier/Customer for later inbound/outbound FKs. Re-run `yarn seed:admin` so admin role picks new permission codes.

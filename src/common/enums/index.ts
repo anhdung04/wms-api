@@ -3,3 +3,4 @@ export * from "./role.enum";
 export * from "./permission.enum";
 export * from "./permission.config";
 export * from "./warehouse.enum";
+export * from "./catalog.enum";
