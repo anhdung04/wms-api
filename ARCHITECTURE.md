@@ -42,7 +42,9 @@ src/
 │       ├── member/                 # Member entity + repo (+ roles M2M)
 │       ├── member-auth/            # RefreshToken entity + repo
 │       ├── role/                   # Role + permissionCodes (jsonb)
-│       ├── warehouse-member/       # Skeleton member↔warehouse (UUID only)
+│       ├── warehouse/              # Warehouse root
+│       ├── zone/ aisle/ rack/ level/ location/  # Topology hierarchy
+│       ├── warehouse-member/       # Member↔warehouse assignment (scope)
 │       └── index.ts               # Re-exports all entities & repos
 ├── modules/              # ⭐ Feature modules
 │   ├── config-module.ts  # REFIX_MODULE route prefixes
@@ -50,7 +52,7 @@ src/
 │   ├── @providers/       # Global providers (strategies)
 │   ├── @share/           # ShareModule (Global: Redis, Mail, Upload services)
 │   ├── platform/         # Health + Prometheus metrics
-│   ├── client/           # ClientModule (auth, RBAC, roles, members)
+│   ├── client/           # Auth, RBAC, roles, members, warehouse topology
 │   └── index.ts          # Re-exports all modules
 ├── app.module.ts         # Root module
 └── main.ts               # Bootstrap (Swagger, pipes, filters, interceptors)
@@ -463,3 +465,20 @@ export class OrderService {
 [ ] 6. Tạo Controller   → src/modules/client/{feature}/{feature}.controller.ts
 [ ] 7. Test Swagger      → http://localhost:3000/swagger
 ```
+
+---
+
+## 🏭 M3 — Warehouse Topology
+
+Hierarchy: **Warehouse → Zone → Aisle → Rack → Level → Location**
+
+| Concern | Where |
+|---------|--------|
+| CRUD APIs | `/api/client/warehouses|zones|aisles|racks|levels|locations` |
+| Permission | `SETTING_WAREHOUSE.VIEW\|CREATE\|UPDATE` (shared for whole tree) |
+| Tenant scope | `tenantId` on every entity via session |
+| Warehouse scope | `assertWarehouseAccess` / `applyWarehouseScopeToWhere` — `TENANT_USER` limited by `warehouse_member`; `TENANT_MASTER` bypass |
+| Location | Denormalizes `warehouseId` from Level→…→Zone for fast list/scope |
+| Assign access | `POST /api/client/warehouses/:id/members` |
+
+Demo: create WH→…→Location as admin; assign a `TENANT_USER` via members; login as that user and confirm other warehouses return business error.
