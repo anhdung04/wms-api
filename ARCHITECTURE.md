@@ -46,6 +46,7 @@ src/
 │       ├── warehouse-member/
 │       ├── product/ uom/ product-packaging/ category/
 │       ├── supplier/ customer/ carrier/
+│       ├── inventory/ lpn/         # Stock balance + ledger + LPN
 │       └── index.ts               # Re-exports all entities & repos
 ├── modules/              # ⭐ Feature modules
 │   ├── config-module.ts  # REFIX_MODULE route prefixes
@@ -53,7 +54,7 @@ src/
 │   ├── @providers/       # Global providers (strategies)
 │   ├── @share/           # ShareModule (Global: Redis, Mail, Upload services)
 │   ├── platform/         # Health + Prometheus metrics
-│   ├── client/           # Auth, RBAC, topology, catalog
+│   ├── client/           # Auth, RBAC, topology, catalog, inventory
 │   └── index.ts          # Re-exports all modules
 ├── app.module.ts         # Root module
 └── main.ts               # Bootstrap (Swagger, pipes, filters, interceptors)
@@ -501,3 +502,22 @@ Tenant-scoped master data for inventory/inbound later. **Not** warehouse-scoped.
 Rules: unique `sku` / `code` / `abbreviation` **per tenant**; product requires valid `baseUomId`; packaging unique `(productId, uomId)` per tenant.
 
 Demo: UOM → Category → Product → Packaging; create Supplier/Customer for later inbound/outbound FKs. Re-run `yarn seed:admin` so admin role picks new permission codes.
+
+---
+
+## 📦 M5 — Inventory Core
+
+Single source of truth for stock + ledger. All qty changes go through `InventoryService`.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Inventory | `/api/client/inventory` | `INVENTORY.VIEW\|ADJUST\|MOVE\|HOLD` |
+| LPN | `/api/client/lpns` | `SETTING_LPN.*` |
+
+| Method | Behavior |
+|--------|----------|
+| `POST .../adjust` | ± qty (or create balance); reject if result &lt; 0; ledger `ADJUSTMENT` |
+| `POST .../move` | debit source / credit target; ledger `MOVEMENT` (from/to) |
+| `POST .../hold\|release` | status only (`GOOD` ↔ `QA_HOLD`/`DAMAGED`); ledger `HOLD`/`RELEASE` |
+
+Warehouse-scoped via `assertWarehouseAccess`. Status: `GOOD` \| `QA_HOLD` \| `DAMAGED`.

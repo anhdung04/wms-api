@@ -50,6 +50,17 @@ export namespace NSPermissionConfig {
       CREATE: "SETTING_CARRIER.CREATE",
       UPDATE: "SETTING_CARRIER.UPDATE",
     },
+    INVENTORY: {
+      VIEW: "INVENTORY.VIEW",
+      ADJUST: "INVENTORY.ADJUST",
+      MOVE: "INVENTORY.MOVE",
+      HOLD: "INVENTORY.HOLD",
+    },
+    SETTING_LPN: {
+      VIEW: "SETTING_LPN.VIEW",
+      CREATE: "SETTING_LPN.CREATE",
+      UPDATE: "SETTING_LPN.UPDATE",
+    },
   } as const;
 }
 
