@@ -21,6 +21,7 @@ import {
 import { join } from "path";
 import { databases } from "./databases";
 import { PassportModule } from "@nestjs/passport";
+import { EventEmitterModule } from "@nestjs/event-emitter";
 
 const { JWT_EXPIRY, JWT_SECRET } = configEnv();
 
@@ -31,6 +32,7 @@ const globalModules = [
     signOptions: { expiresIn: JWT_EXPIRY, algorithm: "HS256" },
   }),
   ScheduleModule.forRoot(),
+  EventEmitterModule.forRoot(),
   SharedCacheModule,
   ShareModule,
   PlatformModule,

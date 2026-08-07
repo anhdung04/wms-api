@@ -61,6 +61,13 @@ export namespace NSPermissionConfig {
       CREATE: "SETTING_LPN.CREATE",
       UPDATE: "SETTING_LPN.UPDATE",
     },
+    INBOUND: {
+      VIEW: "INBOUND.VIEW",
+      CREATE: "INBOUND.CREATE",
+      RECEIVE: "INBOUND.RECEIVE",
+      PUTAWAY: "INBOUND.PUTAWAY",
+      CANCEL: "INBOUND.CANCEL",
+    },
   } as const;
 }
 

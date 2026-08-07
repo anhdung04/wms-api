@@ -521,3 +521,27 @@ Single source of truth for stock + ledger. All qty changes go through `Inventory
 | `POST .../hold\|release` | status only (`GOOD` ↔ `QA_HOLD`/`DAMAGED`); ledger `HOLD`/`RELEASE` |
 
 Warehouse-scoped via `assertWarehouseAccess`. Status: `GOOD` \| `QA_HOLD` \| `DAMAGED`.
+
+---
+
+## 📦 M6 — Inbound
+
+Happy path: ASN → receive to staging LPN → putaway to storage. Stock only via `InventoryService`.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Inbound | `/api/client/inbound` | `INBOUND.VIEW\|CREATE\|RECEIVE\|PUTAWAY\|CANCEL` |
+
+Status: `PLANNED` → `RECEIVING` → `RECEIVED` → `PUTAWAY` → `COMPLETED` (+ `CANCELLED` only from PLANNED/RECEIVING with zero received qty).
+
+| Step | API | Inventory |
+|------|-----|-----------|
+| Create | `POST /inbound` | — |
+| Start | `POST /inbound/:id/start-receiving` | — |
+| Receive line | `POST /inbound/:id/receive-line` | `adjust(+)` at STAGING + LPN + PutawayTask `PENDING` |
+| Putaway | `POST /inbound/:id/putaway` | `move` STAGING→STORAGE; LPN `STORED` |
+| Complete | auto when no pending tasks / `POST .../complete` | — |
+
+Events (stub): `inbound.received`, `lpn.stored` via `@nestjs/event-emitter`.
+
+Demo: need STAGING + STORAGE locations in WH; create inbound with lines → start → receive-line → putaway. Re-seed admin for `INBOUND.*` permissions.
