@@ -1,0 +1,73 @@
+import { Body, Param, Query, UseGuards } from "@nestjs/common";
+import { ApiBearerAuth } from "@nestjs/swagger";
+import { DefController, DefGet, DefPost } from "ape-nestjs-typeorm3-kit";
+import { PERMISSION_CODES } from "~/common/enums/permission.config";
+import { PermissionGuard, RequirePermissions } from "../@guards";
+import {
+  ConfirmPickDto,
+  CreateOutboundDto,
+  ListOutboundDto,
+  PackOutboundDto,
+} from "./dto";
+import { OutboundService } from "./outbound.service";
+
+@ApiBearerAuth("bearer")
+@UseGuards(PermissionGuard)
+@DefController("outbound")
+export class OutboundController {
+  constructor(private readonly outboundService: OutboundService) {}
+
+  @DefGet()
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.VIEW])
+  list(@Query() params: ListOutboundDto) {
+    return this.outboundService.list(params);
+  }
+
+  @DefPost()
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.CREATE])
+  create(@Body() dto: CreateOutboundDto) {
+    return this.outboundService.create(dto);
+  }
+
+  @DefPost(":id/allocate")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.ALLOCATE])
+  allocate(@Param("id") id: string) {
+    return this.outboundService.allocate(id);
+  }
+
+  @DefPost(":id/deallocate")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.ALLOCATE])
+  deallocate(@Param("id") id: string) {
+    return this.outboundService.deallocate(id);
+  }
+
+  @DefPost(":id/pick")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.PICK])
+  pick(@Param("id") id: string, @Body() dto: ConfirmPickDto) {
+    return this.outboundService.pick(id, dto);
+  }
+
+  @DefPost(":id/pack")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.PACK])
+  pack(@Param("id") id: string, @Body() dto: PackOutboundDto) {
+    return this.outboundService.pack(id, dto);
+  }
+
+  @DefPost(":id/ship")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.SHIP])
+  ship(@Param("id") id: string) {
+    return this.outboundService.ship(id);
+  }
+
+  @DefPost(":id/cancel")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.CANCEL])
+  cancel(@Param("id") id: string) {
+    return this.outboundService.cancel(id);
+  }
+
+  @DefGet(":id")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.VIEW])
+  detail(@Param("id") id: string) {
+    return this.outboundService.detail(id);
+  }
+}

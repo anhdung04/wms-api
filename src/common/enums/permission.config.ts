@@ -68,6 +68,15 @@ export namespace NSPermissionConfig {
       PUTAWAY: "INBOUND.PUTAWAY",
       CANCEL: "INBOUND.CANCEL",
     },
+    OUTBOUND: {
+      VIEW: "OUTBOUND.VIEW",
+      CREATE: "OUTBOUND.CREATE",
+      ALLOCATE: "OUTBOUND.ALLOCATE",
+      PICK: "OUTBOUND.PICK",
+      PACK: "OUTBOUND.PACK",
+      SHIP: "OUTBOUND.SHIP",
+      CANCEL: "OUTBOUND.CANCEL",
+    },
   } as const;
 }
 

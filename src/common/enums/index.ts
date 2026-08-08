@@ -6,3 +6,4 @@ export * from "./warehouse.enum";
 export * from "./catalog.enum";
 export * from "./inventory.enum";
 export * from "./inbound.enum";
+export * from "./outbound.enum";

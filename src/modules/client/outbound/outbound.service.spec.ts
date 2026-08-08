@@ -1,0 +1,250 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { Test, TestingModule } from "@nestjs/testing";
+import { BusinessException } from "~/@systems/exceptions";
+import { NSInventory, NSLocation, NSOutbound } from "~/common/enums";
+import {
+  CustomerRepo,
+  InventoryAllocationRepo,
+  InventoryRepo,
+  LocationRepo,
+  OutboundItemRepo,
+  OutboundRepo,
+  PackRepo,
+  PickTaskRepo,
+  ProductRepo,
+  UomRepo,
+  WarehouseRepo,
+} from "~/domains/primary";
+import { InventoryService } from "../inventory/inventory.service";
+import { OutboundService } from "./outbound.service";
+
+jest.mock("typeorm-transactional", () => ({
+  Transactional: () => () => undefined,
+}));
+
+jest.mock("../client-session.context", () => ({
+  clientSessionContext: {
+    tenantId: "tenant-1",
+    hasWarehouseScope: false,
+    warehouseIds: [],
+  },
+}));
+
+describe("OutboundService", () => {
+  let service: OutboundService;
+  let outboundRepo: Record<string, jest.Mock>;
+  let outboundItemRepo: Record<string, jest.Mock>;
+  let allocationRepo: Record<string, jest.Mock>;
+  let pickTaskRepo: Record<string, jest.Mock>;
+  let packRepo: Record<string, jest.Mock>;
+  let locationRepo: Record<string, jest.Mock>;
+  let inventoryRepo: Record<string, jest.Mock>;
+  let inventoryService: { adjust: jest.Mock; move: jest.Mock };
+  let eventEmitter: { emit: jest.Mock };
+
+  const makeOutbound = (overrides: Record<string, unknown> = {}) => ({
+    id: "out-1",
+    tenantId: "tenant-1",
+    warehouseId: "wh-1",
+    referenceNumber: "SO-1",
+    status: NSOutbound.EOutboundStatus.PENDING,
+    items: [
+      {
+        id: "item-1",
+        productId: "prod-1",
+        uomId: "uom-1",
+        requestedQuantity: 10,
+        allocatedQuantity: 0,
+        pickedQuantity: 0,
+        shippedQuantity: 0,
+      },
+    ],
+    ...overrides,
+  });
+
+  beforeEach(async () => {
+    outboundRepo = {
+      findOne: jest.fn(),
+      findPagination: jest.fn(),
+      save: jest.fn(async (row) => ({ id: row.id ?? "out-1", ...row })),
+      create: jest.fn((row) => ({ ...row })),
+    };
+    outboundItemRepo = {
+      findOne: jest.fn(),
+      save: jest.fn(async (row) => row),
+      create: jest.fn((row) => ({ ...row })),
+    };
+    allocationRepo = {
+      find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn(),
+      save: jest.fn(async (row) => ({ id: row.id ?? "alloc-1", ...row })),
+      create: jest.fn((row) => ({ ...row })),
+      count: jest.fn().mockResolvedValue(0),
+    };
+    pickTaskRepo = {
+      save: jest.fn(async (row) => row),
+      create: jest.fn((row) => ({ ...row })),
+    };
+    packRepo = {
+      save: jest.fn(async (row) => row),
+      create: jest.fn((row) => ({ ...row })),
+    };
+    locationRepo = { find: jest.fn(), findOne: jest.fn() };
+    inventoryRepo = { find: jest.fn() };
+    inventoryService = {
+      adjust: jest.fn().mockResolvedValue({}),
+      move: jest.fn().mockResolvedValue({
+        source: { id: "inv-1" },
+        target: { id: "inv-stg", locationId: "stg-1" },
+      }),
+    };
+    eventEmitter = { emit: jest.fn() };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        OutboundService,
+        { provide: OutboundRepo, useValue: outboundRepo },
+        { provide: OutboundItemRepo, useValue: outboundItemRepo },
+        { provide: InventoryAllocationRepo, useValue: allocationRepo },
+        { provide: PickTaskRepo, useValue: pickTaskRepo },
+        { provide: PackRepo, useValue: packRepo },
+        { provide: WarehouseRepo, useValue: { findOne: jest.fn() } },
+        { provide: CustomerRepo, useValue: { findOne: jest.fn() } },
+        { provide: ProductRepo, useValue: { findOne: jest.fn() } },
+        { provide: UomRepo, useValue: { findOne: jest.fn() } },
+        { provide: LocationRepo, useValue: locationRepo },
+        { provide: InventoryRepo, useValue: inventoryRepo },
+        { provide: InventoryService, useValue: inventoryService },
+        { provide: EventEmitter2, useValue: eventEmitter },
+      ],
+    }).compile();
+
+    service = module.get(OutboundService);
+  });
+
+  describe("allocate", () => {
+    it("rejects oversell when stock is insufficient", async () => {
+      outboundRepo.findOne.mockResolvedValue(makeOutbound());
+      locationRepo.find.mockResolvedValue([
+        { id: "sto-1", locationType: NSLocation.ELocationType.STORAGE },
+      ]);
+      inventoryRepo.find.mockResolvedValue([
+        {
+          id: "inv-1",
+          productId: "prod-1",
+          locationId: "sto-1",
+          quantity: 3,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          createdDate: new Date("2026-01-01"),
+        },
+      ]);
+      allocationRepo.find.mockResolvedValue([]);
+
+      await expect(service.allocate("out-1")).rejects.toBeInstanceOf(
+        BusinessException,
+      );
+    });
+
+    it("allocates FIFO without overselling available qty", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(makeOutbound())
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.ALLOCATED }),
+        );
+      locationRepo.find.mockResolvedValue([
+        { id: "sto-1", locationType: NSLocation.ELocationType.STORAGE },
+      ]);
+      inventoryRepo.find.mockResolvedValue([
+        {
+          id: "inv-old",
+          productId: "prod-1",
+          locationId: "sto-1",
+          quantity: 6,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          createdDate: new Date("2026-01-01"),
+        },
+        {
+          id: "inv-new",
+          productId: "prod-1",
+          locationId: "sto-1",
+          quantity: 10,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          createdDate: new Date("2026-02-01"),
+        },
+      ]);
+      allocationRepo.find.mockResolvedValue([]);
+
+      await service.allocate("out-1");
+
+      expect(allocationRepo.save).toHaveBeenCalledTimes(2);
+      expect(allocationRepo.create).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ inventoryId: "inv-old", quantity: 6 }),
+      );
+      expect(allocationRepo.create).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ inventoryId: "inv-new", quantity: 4 }),
+      );
+    });
+  });
+
+  describe("ship", () => {
+    it("rejects ship when not PACKED", async () => {
+      outboundRepo.findOne.mockResolvedValue(
+        makeOutbound({ status: NSOutbound.EOutboundStatus.PICKED }),
+      );
+
+      await expect(service.ship("out-1")).rejects.toBeInstanceOf(
+        BusinessException,
+      );
+    });
+
+    it("deducts staging stock and emits outbound.shipped", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.PACKED }),
+        )
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.COMPLETED }),
+        );
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          inventoryId: "inv-stg",
+          quantity: 10,
+          status: NSOutbound.EAllocationStatus.PICKED,
+        },
+      ]);
+      outboundItemRepo.findOne.mockResolvedValue({
+        id: "item-1",
+        shippedQuantity: 0,
+      });
+
+      await service.ship("out-1");
+
+      expect(inventoryService.adjust).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inventoryId: "inv-stg",
+          delta: -10,
+        }),
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        "outbound.shipped",
+        expect.objectContaining({ outboundId: "out-1" }),
+      );
+    });
+  });
+
+  describe("cancel", () => {
+    it("rejects cancel after pick", async () => {
+      outboundRepo.findOne.mockResolvedValue(
+        makeOutbound({ status: NSOutbound.EOutboundStatus.PICKED }),
+      );
+
+      await expect(service.cancel("out-1")).rejects.toBeInstanceOf(
+        BusinessException,
+      );
+    });
+  });
+});

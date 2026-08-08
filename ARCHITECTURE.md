@@ -545,3 +545,28 @@ Status: `PLANNED` → `RECEIVING` → `RECEIVED` → `PUTAWAY` → `COMPLETED` (
 Events (stub): `inbound.received`, `lpn.stored` via `@nestjs/event-emitter`.
 
 Demo: need STAGING + STORAGE locations in WH; create inbound with lines → start → receive-line → putaway. Re-seed admin for `INBOUND.*` permissions.
+
+---
+
+## 📦 M7 — Outbound
+
+Happy path: order → allocate FIFO → pick to staging → pack → ship (deduct). Stock via `InventoryService` only.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Outbound | `/api/client/outbound` | `OUTBOUND.VIEW\|CREATE\|ALLOCATE\|PICK\|PACK\|SHIP\|CANCEL` |
+
+Status: `PENDING` → `ALLOCATED` → `PICKED` → `PACKED` → `SHIPPED` → `COMPLETED` (+ `CANCELLED` from PENDING/ALLOCATED).
+
+| Step | API | Inventory |
+|------|-----|-----------|
+| Create | `POST /outbound` | — |
+| Allocate | `POST /outbound/:id/allocate` | Soft-reserve GOOD **STORAGE** FIFO; no oversell |
+| Deallocate | `POST /outbound/:id/deallocate` | Release reservations → PENDING |
+| Pick | `POST /outbound/:id/pick` | `move` STORAGE→STAGING |
+| Pack | `POST /outbound/:id/pack` | Status only (minimal pack record) |
+| Ship | `POST /outbound/:id/ship` | `adjust(-)` at staging; only when `PACKED` |
+
+Events (stub): `picking.completed`, `outbound.shipped`.
+
+Tables: `outbounds`, `outbound_items`, `inventory_allocations`, `pick_tasks`, `packs`.
