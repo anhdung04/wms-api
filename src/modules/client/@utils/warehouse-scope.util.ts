@@ -67,3 +67,23 @@ export function buildRelationWarehouseFilter():
 
   return { warehouseId: In(allowed) };
 }
+
+/** Apply warehouse ACL to a QueryBuilder (read reports / dashboard). */
+export function applyWarehouseScopeToQueryBuilder(
+  qb: { andWhere: (sql: string, params?: Record<string, unknown>) => unknown },
+  alias: string,
+  field: string = "warehouseId",
+): void {
+  const ctx = clientSessionContext;
+  if (!ctx.hasWarehouseScope) return;
+
+  const allowed = ctx.warehouseIds;
+  if (allowed.length === 0) {
+    qb.andWhere("1 = 0");
+    return;
+  }
+
+  qb.andWhere(`${alias}.${field} IN (:...scopedWarehouseIds)`, {
+    scopedWarehouseIds: allowed,
+  });
+}

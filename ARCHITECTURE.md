@@ -596,3 +596,25 @@ Happy path: contract (customer + warehouse + rates) → usage events → invoice
 MVP limits: no full pricing engine; inventory has no `customerId` so storage bills the contract’s warehouse as dedicated.
 
 Tables: `contracts`, `billing_events`, `invoices`, `payments`.
+
+---
+
+## 📊 M9 — Reporting & Dashboard
+
+Read-only soft CQRS: aggregate queries only (no writes, no N+1 loops).
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Dashboard | `GET /api/client/dashboard/overview` | `DASHBOARD.VIEW` |
+| Inventory by product | `GET /api/client/reporting/inventory-by-product` | `REPORTING.VIEW` |
+| Inventory by location | `GET /api/client/reporting/inventory-by-location` | `REPORTING.VIEW` |
+| Billing by customer | `GET /api/client/reporting/billing-by-customer` | `REPORTING.VIEW` |
+
+| Endpoint | Data |
+|----------|------|
+| Dashboard overview | Open inbound (PLANNED→PUTAWAY), open outbound (PENDING→PACKED), stock Σ qty by warehouse |
+| Inventory by product | `SUM(quantity)` group by product (+ warehouse) |
+| Inventory by location | `SUM(quantity)` group by location |
+| Billing by customer | `SUM(amount)` + uninvoiced from `billing_events` (optional period) |
+
+All queries respect tenant + warehouse scope. Re-seed admin for `DASHBOARD.VIEW` / `REPORTING.VIEW`.

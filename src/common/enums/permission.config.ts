@@ -83,6 +83,12 @@ export namespace NSPermissionConfig {
       INVOICE: "BILLING.INVOICE",
       PAYMENT: "BILLING.PAYMENT",
     },
+    DASHBOARD: {
+      VIEW: "DASHBOARD.VIEW",
+    },
+    REPORTING: {
+      VIEW: "REPORTING.VIEW",
+    },
   } as const;
 }
 
