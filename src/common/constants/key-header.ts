@@ -4,6 +4,8 @@ export const KEY_HEADER = {
   REFRESH_TOKEN: 'x-refresh-token',
   /** Correlation id — client có thể gửi; server luôn trả lại trên response */
   REQUEST_ID: 'x-request-id',
+  /** Partner / public API authentication */
+  API_KEY: 'x-api-key',
 };
 
 /** Attribute key trên RequestContext cho correlation */

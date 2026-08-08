@@ -30,6 +30,7 @@ import {
   MetricsInterceptor,
 } from "./@systems/interceptors";
 import { MetricsService } from "./modules/platform/metrics.service";
+import { PartnerModule } from "./modules/partner";
 
 const configSwagger = (app: INestApplication) => {
   const { SWAGGER_TITLE, SWAGGER_DESCRIPTION, SWAGGER_VERSION } = configEnv();
@@ -46,6 +47,21 @@ const configSwagger = (app: INestApplication) => {
 
   const document = SwaggerModule.createDocument(app, options, {});
   configSwaggerDocument(app, document, "swagger");
+
+  const partnerOptions = new DocumentBuilder()
+    .setTitle(`${SWAGGER_TITLE} — Partner API`)
+    .setDescription("External partner integration via X-Api-Key")
+    .setVersion(SWAGGER_VERSION)
+    .addApiKey(
+      { type: "apiKey", name: "X-Api-Key", in: "header" },
+      "api-key",
+    )
+    .build();
+
+  const partnerDocument = SwaggerModule.createDocument(app, partnerOptions, {
+    include: [PartnerModule],
+  });
+  SwaggerModule.setup("api/v1/docs", app, partnerDocument);
 };
 
 const bootstrap = async () => {

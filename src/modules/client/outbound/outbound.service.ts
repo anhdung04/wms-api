@@ -386,6 +386,7 @@ export class OutboundService {
     this.eventEmitter.emit("outbound.shipped", {
       outboundId: outbound.id,
       warehouseId: outbound.warehouseId,
+      tenantId: outbound.tenantId,
     });
 
     outbound.status = NSOutbound.EOutboundStatus.COMPLETED;

@@ -89,6 +89,14 @@ export namespace NSPermissionConfig {
     REPORTING: {
       VIEW: "REPORTING.VIEW",
     },
+    API_KEY: {
+      VIEW: "API_KEY.VIEW",
+      MANAGE: "API_KEY.MANAGE",
+    },
+    WEBHOOK: {
+      VIEW: "WEBHOOK.VIEW",
+      MANAGE: "WEBHOOK.MANAGE",
+    },
   } as const;
 }
 

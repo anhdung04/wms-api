@@ -223,6 +223,7 @@ export class InboundService {
       this.eventEmitter.emit("inbound.received", {
         inboundId: inbound.id,
         warehouseId: inbound.warehouseId,
+        tenantId: inbound.tenantId,
       });
     }
 

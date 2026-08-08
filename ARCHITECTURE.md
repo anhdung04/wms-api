@@ -618,3 +618,33 @@ Read-only soft CQRS: aggregate queries only (no writes, no N+1 loops).
 | Billing by customer | `SUM(amount)` + uninvoiced from `billing_events` (optional period) |
 
 All queries respect tenant + warehouse scope. Re-seed admin for `DASHBOARD.VIEW` / `REPORTING.VIEW`.
+
+---
+
+## 🔌 M10 — Partner API & Webhook
+
+External channel: `X-Api-Key` + scopes; outbound webhooks on receive/ship.
+
+| Surface | Route | Auth |
+|---------|-------|------|
+| Partner API | `/api/v1/*` | `X-Api-Key` + scopes |
+| Partner Swagger | `/api/v1/docs` | api-key security scheme |
+| Admin API keys | `/api/client/api-key` | JWT + `API_KEY.VIEW\|MANAGE` |
+| Admin webhooks | `/api/client/webhook` | JWT + `WEBHOOK.VIEW\|MANAGE` |
+
+**Partner endpoints**
+
+| Method | Path | Scope |
+|--------|------|-------|
+| GET | `/api/v1/context` | any valid key |
+| POST | `/api/v1/inbound` | `inbound:write` |
+| GET | `/api/v1/inbound/:id` | `inbound:read` |
+| POST | `/api/v1/outbound` | `outbound:write` |
+| GET | `/api/v1/outbound/:id` | `outbound:read` |
+| GET | `/api/v1/inventory` | `inventory:read` |
+
+Missing scope → **403**. Rate limit ~100 req/min per key prefix → **429**.
+
+**Webhook:** register URL + events (`inbound.received`, `outbound.shipped`). On event → insert `webhook_deliveries` → axios POST (HMAC `X-Wms-Signature` if secret set). Inspect deliveries via `GET /api/client/webhook/deliveries`.
+
+Tables: `api_keys`, `webhook_endpoints`, `webhook_deliveries`. Re-seed admin for `API_KEY.*` / `WEBHOOK.*`.
