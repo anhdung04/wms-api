@@ -77,6 +77,12 @@ export namespace NSPermissionConfig {
       SHIP: "OUTBOUND.SHIP",
       CANCEL: "OUTBOUND.CANCEL",
     },
+    BILLING: {
+      VIEW: "BILLING.VIEW",
+      CONTRACT_MANAGE: "BILLING.CONTRACT_MANAGE",
+      INVOICE: "BILLING.INVOICE",
+      PAYMENT: "BILLING.PAYMENT",
+    },
   } as const;
 }
 

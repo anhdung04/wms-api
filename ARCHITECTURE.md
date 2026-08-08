@@ -570,3 +570,29 @@ Status: `PENDING` → `ALLOCATED` → `PICKED` → `PACKED` → `SHIPPED` → `C
 Events (stub): `picking.completed`, `outbound.shipped`.
 
 Tables: `outbounds`, `outbound_items`, `inventory_allocations`, `pick_tasks`, `packs`.
+
+---
+
+## 💰 M8 — Billing
+
+Happy path: contract (customer + warehouse + rates) → usage events → invoice by period → payment.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Contracts | `/api/client/billing/contracts` | `BILLING.VIEW\|CONTRACT_MANAGE` |
+| Events | `/api/client/billing/events` | `BILLING.VIEW` |
+| Invoices | `/api/client/billing/invoices` | `BILLING.VIEW\|INVOICE` |
+| Payments | `/api/client/billing/payments` | `BILLING.PAYMENT` |
+| Snapshot | `POST /api/client/billing/snapshots/run` | `BILLING.CONTRACT_MANAGE` |
+
+| Step | API / Job | Notes |
+|------|-----------|-------|
+| Create contract | `POST /billing/contracts` | One ACTIVE per customer+warehouse; rates: storage + handling |
+| Storage snapshot | Cron `0 5 0 * * *` (`modules/schedule`) or manual run | GOOD qty in WH × `storageRatePerUnit` |
+| Handling events | Listen `inbound.received` / `outbound.shipped` | Inbound: sole ACTIVE contract for WH; outbound: by customer+WH |
+| Generate invoice | `POST /billing/invoices/generate` | Sum uninvoiced events in period → `ISSUED` |
+| Record payment | `POST /billing/payments` | If paid ≥ total → `PAID` |
+
+MVP limits: no full pricing engine; inventory has no `customerId` so storage bills the contract’s warehouse as dedicated.
+
+Tables: `contracts`, `billing_events`, `invoices`, `payments`.
