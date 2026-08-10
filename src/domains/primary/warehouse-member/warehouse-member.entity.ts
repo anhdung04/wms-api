@@ -9,6 +9,7 @@ import {
 } from "typeorm";
 import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
 import { MemberEntity } from "../member/member.entity";
+import { WarehouseEntity } from "../warehouse/warehouse.entity";
 
 @Entity("warehouse_member")
 export class WarehouseMemberEntity extends PrimaryBaseEntity {
@@ -29,4 +30,8 @@ export class WarehouseMemberEntity extends PrimaryBaseEntity {
   @ManyToOne(() => MemberEntity, (member) => member.warehouseMembers)
   @JoinColumn({ name: "memberId" })
   member: MemberEntity;
+
+  @ManyToOne(() => WarehouseEntity, (wh) => wh.warehouseMembers)
+  @JoinColumn({ name: "warehouseId" })
+  warehouse: WarehouseEntity;
 }

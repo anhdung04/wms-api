@@ -41,9 +41,15 @@ export function configEnv() {
     // CONFIG MAIL SES
     SES_HOST: process.env.SES_HOST,
     SES_PORT: process.env.SES_PORT,
+    SES_SECURE: parserHelper.stringToBoolean(process.env.SES_SECURE),
     SES_USER: process.env.SES_USER,
     SES_PASS: process.env.SES_PASS,
     SES_FROM: process.env.SES_FROM,
+    // AWS S3 (optional — UploadFileService)
+    AWS_S3_ACCESS_KEY_ID: process.env.AWS_S3_ACCESS_KEY_ID,
+    AWS_S3_SECRET_ACCESS_KEY: process.env.AWS_S3_SECRET_ACCESS_KEY,
+    AWS_S3_BUCKET_NAME: process.env.AWS_S3_BUCKET_NAME,
+    LINK_UPLOAD_S3: process.env.LINK_UPLOAD_S3,
     // SQS CONFIG
     SQS_ENABLED: parserHelper.stringToBoolean(process.env.SQS_ENABLED),
     SQS_URL: process.env.SQS_URL,
