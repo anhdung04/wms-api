@@ -1,4 +1,5 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import { OutboxService } from "~/modules/outbox/outbox.service";
 import { Test, TestingModule } from "@nestjs/testing";
 import { BusinessException } from "~/@systems/exceptions";
 import { NSInbound, NSInventory, NSLocation, NSLpn } from "~/common/enums";
@@ -42,6 +43,7 @@ describe("InboundService", () => {
     move: jest.Mock;
   };
   let eventEmitter: { emit: jest.Mock };
+  let outboxService: { enqueue: jest.Mock };
 
   const inboundBase = {
     id: "inb-1",
@@ -91,6 +93,7 @@ describe("InboundService", () => {
       move: jest.fn().mockResolvedValue({}),
     };
     eventEmitter = { emit: jest.fn() };
+    outboxService = { enqueue: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -107,6 +110,7 @@ describe("InboundService", () => {
         { provide: InventoryRepo, useValue: inventoryRepo },
         { provide: InventoryService, useValue: inventoryService },
         { provide: EventEmitter2, useValue: eventEmitter },
+        { provide: OutboxService, useValue: outboxService },
       ],
     }).compile();
 
@@ -149,7 +153,7 @@ describe("InboundService", () => {
   });
 
   describe("receiveLine", () => {
-    it("adjusts staging stock and emits inbound.received when lines full", async () => {
+    it("adjusts staging stock and enqueues inbound.received when lines full", async () => {
       const receiving = {
         ...inboundBase,
         status: NSInbound.EInboundStatus.RECEIVING,
@@ -187,9 +191,12 @@ describe("InboundService", () => {
           inventoryStatus: NSInventory.EStatus.GOOD,
         }),
       );
-      expect(eventEmitter.emit).toHaveBeenCalledWith(
-        "inbound.received",
-        expect.objectContaining({ inboundId: "inb-1" }),
+      expect(outboxService.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventName: "inbound.received",
+          idempotencyKey: "inbound.received:inb-1",
+          payload: expect.objectContaining({ inboundId: "inb-1" }),
+        }),
       );
     });
   });

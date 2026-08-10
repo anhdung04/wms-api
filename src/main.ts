@@ -67,10 +67,17 @@ const configSwagger = (app: INestApplication) => {
 const bootstrap = async () => {
   setupTransactionContext();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  const { PORT = 4001 } = configEnv();
+  const { PORT = 4001, CORS_ORIGINS } = configEnv();
   const port = Number(PORT) || 4001;
 
-  app.enableCors({ origin: "*" });
+  const corsOrigins = (CORS_ORIGINS || "")
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  app.enableCors({
+    origin: corsOrigins.length > 0 ? corsOrigins : false,
+    credentials: true,
+  });
   app.setGlobalPrefix(GLOBAL_PREFIX.API, {
     exclude: [
       { path: "health", method: RequestMethod.ALL },

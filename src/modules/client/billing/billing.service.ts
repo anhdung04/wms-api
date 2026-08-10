@@ -349,6 +349,17 @@ export class BillingService {
     note?: string;
   }) {
     const tenantId = params.contract.tenantId;
+
+    // Idempotent listener: same reference must not create duplicate bill lines
+    const existing = await this.billingEventRepo.findOne({
+      where: {
+        tenantId,
+        eventType: params.eventType,
+        referenceId: params.referenceId,
+      },
+    });
+    if (existing) return existing;
+
     const quantity = Math.max(0, Number(params.quantity));
     const unitAmount = Number(params.contract.handlingRatePerUnit);
     const amount = quantity * unitAmount;

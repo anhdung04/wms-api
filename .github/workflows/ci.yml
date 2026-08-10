@@ -1,5 +1,4 @@
-# CI — Milestone 1
-# Why: Quality gate lint + unit test + build trên mọi PR/push main.
+# CI — lint, unit, e2e, build
 name: CI
 
 on:
@@ -10,7 +9,56 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wms
+          POSTGRES_PASSWORD: wms
+          POSTGRES_DB: wms_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wms -d wms_dev"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PORT: 4001
+      TZ: UTC
+      REQUEST_TIMEOUT: 180000
+      SWAGGER_TITLE: Enterprise WMS API
+      SWAGGER_DESCRIPTION: CI
+      SWAGGER_VERSION: "1.0"
+      DB_PRIMARY_TYPE: postgres
+      DB_PRIMARY_HOST: localhost
+      DB_PRIMARY_PORT: 5432
+      DB_PRIMARY_USERNAME: wms
+      DB_PRIMARY_PASSWORD: wms
+      DB_PRIMARY_DATABASE: wms_dev
+      DB_PRIMARY_SYNCHRONIZE: "true"
+      DB_PRIMARY_SSL: "false"
+      JWT_SECRET: ci-jwt-secret-min-16chars
+      JWT_EXPIRY: 1d
+      JWT_REFRESH_TOKEN_SECRET: ci-refresh-secret-16
+      JWT_REFRESH_TOKEN_EXPIRY: 7d
+      PROJECT_NAME: enterprise-wms-api
+      SOURCE_CODE: wms_api
+      ENVIRONMENT: CI
+      REDIS_URL: redis://localhost:6379
+      CORS_ORIGINS: http://localhost:3000
 
     steps:
       - name: Checkout
@@ -30,6 +78,9 @@ jobs:
 
       - name: Unit tests
         run: yarn test --passWithNoTests
+
+      - name: E2E tests
+        run: yarn test:e2e
 
       - name: Build
         run: yarn build

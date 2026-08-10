@@ -68,3 +68,5 @@ export * from "./webhook/webhook-endpoint.entity";
 export * from "./webhook/webhook-endpoint.repo";
 export * from "./webhook/webhook-delivery.entity";
 export * from "./webhook/webhook-delivery.repo";
+export * from "./outbox/outbox-message.entity";
+export * from "./outbox/outbox-message.repo";

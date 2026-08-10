@@ -6,6 +6,7 @@ import {
 import { ChildModule, lazyLoadClasses } from "ape-nestjs-typeorm3-kit";
 import { REFIX_MODULE } from "../config-module";
 import { PrimaryRepoModule } from "~/domains/primary/primary-repo.module";
+import { QueueModule } from "../queue";
 import { ClientAuthModule } from "./@guards/client-auth";
 import { ClientMiddleware } from "./client.middleware";
 
@@ -14,7 +15,7 @@ const services = lazyLoadClasses(__dirname, [".service"]);
 
 @ChildModule({
   prefix: REFIX_MODULE.client,
-  imports: [PrimaryRepoModule, ClientAuthModule],
+  imports: [PrimaryRepoModule, ClientAuthModule, QueueModule],
   providers: [...services, ClientMiddleware],
   controllers: [...controllers],
 })

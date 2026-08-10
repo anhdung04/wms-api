@@ -47,5 +47,7 @@ declare namespace NodeJS {
     SQS_SECRET_ACCESS_KEY: string;
     // REDIS CONFIG
     REDIS_URL: string;
+    // CORS — comma-separated allowlist
+    CORS_ORIGINS: string;
   }
 }

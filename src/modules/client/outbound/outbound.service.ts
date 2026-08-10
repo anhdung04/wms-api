@@ -20,6 +20,7 @@ import {
 } from "~/domains/primary";
 import { InventoryEntity } from "~/domains/primary/inventory/inventory.entity";
 import { OutboundEntity } from "~/domains/primary/outbound/outbound.entity";
+import { OutboxService } from "~/modules/outbox/outbox.service";
 import { clientSessionContext } from "../client-session.context";
 import {
   applyWarehouseScopeToWhere,
@@ -51,6 +52,7 @@ export class OutboundService {
     @InjectRepo(InventoryRepo) private readonly inventoryRepo: InventoryRepo,
     private readonly inventoryService: InventoryService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly outboxService: OutboxService,
   ) {}
 
   async list(params: ListOutboundDto) {
@@ -310,9 +312,15 @@ export class OutboundService {
     if (pending === 0) {
       outbound.status = NSOutbound.EOutboundStatus.PICKED;
       await this.outboundRepo.save(outbound);
-      this.eventEmitter.emit("picking.completed", {
-        outboundId: outbound.id,
-        warehouseId: outbound.warehouseId,
+      await this.outboxService.enqueue({
+        eventName: "picking.completed",
+        idempotencyKey: `picking.completed:${outbound.id}`,
+        tenantId: outbound.tenantId,
+        payload: {
+          outboundId: outbound.id,
+          warehouseId: outbound.warehouseId,
+          tenantId: outbound.tenantId,
+        },
       });
     }
 
@@ -383,10 +391,15 @@ export class OutboundService {
     outbound.shippedDate = new Date();
     await this.outboundRepo.save(outbound);
 
-    this.eventEmitter.emit("outbound.shipped", {
-      outboundId: outbound.id,
-      warehouseId: outbound.warehouseId,
+    await this.outboxService.enqueue({
+      eventName: "outbound.shipped",
+      idempotencyKey: `outbound.shipped:${outbound.id}`,
       tenantId: outbound.tenantId,
+      payload: {
+        outboundId: outbound.id,
+        warehouseId: outbound.warehouseId,
+        tenantId: outbound.tenantId,
+      },
     });
 
     outbound.status = NSOutbound.EOutboundStatus.COMPLETED;

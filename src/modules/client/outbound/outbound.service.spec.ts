@@ -1,4 +1,5 @@
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import { OutboxService } from "~/modules/outbox/outbox.service";
 import { Test, TestingModule } from "@nestjs/testing";
 import { BusinessException } from "~/@systems/exceptions";
 import { NSInventory, NSLocation, NSOutbound } from "~/common/enums";
@@ -41,6 +42,7 @@ describe("OutboundService", () => {
   let inventoryRepo: Record<string, jest.Mock>;
   let inventoryService: { adjust: jest.Mock; move: jest.Mock };
   let eventEmitter: { emit: jest.Mock };
+  let outboxService: { enqueue: jest.Mock };
 
   const makeOutbound = (overrides: Record<string, unknown> = {}) => ({
     id: "out-1",
@@ -99,6 +101,7 @@ describe("OutboundService", () => {
       }),
     };
     eventEmitter = { emit: jest.fn() };
+    outboxService = { enqueue: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -116,6 +119,7 @@ describe("OutboundService", () => {
         { provide: InventoryRepo, useValue: inventoryRepo },
         { provide: InventoryService, useValue: inventoryService },
         { provide: EventEmitter2, useValue: eventEmitter },
+        { provide: OutboxService, useValue: outboxService },
       ],
     }).compile();
 
@@ -199,7 +203,7 @@ describe("OutboundService", () => {
       );
     });
 
-    it("deducts staging stock and emits outbound.shipped", async () => {
+    it("deducts staging stock and enqueues outbound.shipped", async () => {
       outboundRepo.findOne
         .mockResolvedValueOnce(
           makeOutbound({ status: NSOutbound.EOutboundStatus.PACKED }),
@@ -229,9 +233,12 @@ describe("OutboundService", () => {
           delta: -10,
         }),
       );
-      expect(eventEmitter.emit).toHaveBeenCalledWith(
-        "outbound.shipped",
-        expect.objectContaining({ outboundId: "out-1" }),
+      expect(outboxService.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventName: "outbound.shipped",
+          idempotencyKey: "outbound.shipped:out-1",
+          payload: expect.objectContaining({ outboundId: "out-1" }),
+        }),
       );
     });
   });

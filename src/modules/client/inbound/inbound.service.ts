@@ -17,6 +17,7 @@ import {
   InventoryRepo,
 } from "~/domains/primary";
 import { InboundEntity } from "~/domains/primary/inbound/inbound.entity";
+import { OutboxService } from "~/modules/outbox/outbox.service";
 import { clientSessionContext } from "../client-session.context";
 import {
   applyWarehouseScopeToWhere,
@@ -47,6 +48,7 @@ export class InboundService {
     @InjectRepo(InventoryRepo) private readonly inventoryRepo: InventoryRepo,
     private readonly inventoryService: InventoryService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly outboxService: OutboxService,
   ) {}
 
   async list(params: ListInboundDto) {
@@ -220,10 +222,16 @@ export class InboundService {
       inbound.status = NSInbound.EInboundStatus.RECEIVED;
       inbound.receivedDate = new Date();
       await this.inboundRepo.save(inbound);
-      this.eventEmitter.emit("inbound.received", {
-        inboundId: inbound.id,
-        warehouseId: inbound.warehouseId,
+      // Critical integration event — outbox survives restart (M11)
+      await this.outboxService.enqueue({
+        eventName: "inbound.received",
+        idempotencyKey: `inbound.received:${inbound.id}`,
         tenantId: inbound.tenantId,
+        payload: {
+          inboundId: inbound.id,
+          warehouseId: inbound.warehouseId,
+          tenantId: inbound.tenantId,
+        },
       });
     }
 
