@@ -1,5 +1,12 @@
 # Architecture Changelog
 
+## M12 — Floor integrity (feat/floor-integrity)
+
+- Numbering config + auto `referenceNumber` on inbound/outbound create
+- QC gate after receive (PASS / FAIL→QA_HOLD / DAMAGE→DAMAGED) before putaway
+- Putaway location suggest (same product → empty/light STORAGE)
+- Outbox event `inbound.checked`
+
 ## M11 — Hardening (feat/hardening)
 
 - Outbox entity + `OutboxService.enqueue` + cron publisher

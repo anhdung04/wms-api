@@ -4,7 +4,7 @@ import { InjectRepo } from "ape-nestjs-typeorm3-kit";
 import { In, MoreThan } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
-import { NSInventory, NSLocation, NSOutbound } from "~/common/enums";
+import { NSInventory, NSLocation, NSNumbering, NSOutbound } from "~/common/enums";
 import {
   CustomerRepo,
   InventoryAllocationRepo,
@@ -27,6 +27,7 @@ import {
   assertWarehouseAccess,
 } from "../@utils/warehouse-scope.util";
 import { InventoryService } from "../inventory/inventory.service";
+import { NumberingConfigService } from "../numbering-config/numbering-config.service";
 import {
   ConfirmPickDto,
   CreateOutboundDto,
@@ -51,6 +52,7 @@ export class OutboundService {
     @InjectRepo(LocationRepo) private readonly locationRepo: LocationRepo,
     @InjectRepo(InventoryRepo) private readonly inventoryRepo: InventoryRepo,
     private readonly inventoryService: InventoryService,
+    private readonly numberingConfigService: NumberingConfigService,
     private readonly eventEmitter: EventEmitter2,
     private readonly outboxService: OutboxService,
   ) {}
@@ -93,11 +95,18 @@ export class OutboundService {
       if (!customer) throw new BusinessException("Customer not found");
     }
 
+    const referenceNumber =
+      dto.referenceNumber?.trim() ||
+      (await this.numberingConfigService.nextReference(
+        NSNumbering.EEntityType.OUTBOUND,
+        dto.warehouseId,
+      ));
+
     const existing = await this.outboundRepo.findOne({
       where: {
         tenantId,
         warehouseId: dto.warehouseId,
-        referenceNumber: dto.referenceNumber,
+        referenceNumber,
       },
     });
     if (existing) {
@@ -120,7 +129,7 @@ export class OutboundService {
     const outbound = await this.outboundRepo.save(
       this.outboundRepo.create({
         tenantId,
-        referenceNumber: dto.referenceNumber,
+        referenceNumber,
         warehouseId: dto.warehouseId,
         customerId: dto.customerId ?? null,
         requestedShipDate: dto.requestedShipDate ?? null,

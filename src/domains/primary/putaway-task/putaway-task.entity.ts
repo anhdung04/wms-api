@@ -42,6 +42,17 @@ export class PutawayTaskEntity extends PrimaryBaseEntity {
   })
   status: NSInbound.EPutawayTaskStatus;
 
+  @ApiProperty({ enum: NSInbound.EQcStatus })
+  @Column({
+    type: "varchar",
+    default: NSInbound.EQcStatus.PENDING,
+  })
+  qcStatus: NSInbound.EQcStatus;
+
+  @ApiPropertyOptional()
+  @Column({ type: "text", nullable: true })
+  qcNote?: string | null;
+
   @ManyToOne(() => InboundEntity, { onDelete: "CASCADE" })
   @JoinColumn({ name: "inboundId" })
   inbound: InboundEntity;

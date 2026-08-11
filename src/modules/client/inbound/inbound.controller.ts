@@ -7,7 +7,9 @@ import {
   ConfirmPutawayDto,
   CreateInboundDto,
   ListInboundDto,
+  QcInboundDto,
   ReceiveInboundLineDto,
+  SuggestPutawayDto,
 } from "./dto";
 import { InboundService } from "./inbound.service";
 
@@ -39,6 +41,18 @@ export class InboundController {
   @RequirePermissions([PERMISSION_CODES.INBOUND.RECEIVE])
   receiveLine(@Param("id") id: string, @Body() dto: ReceiveInboundLineDto) {
     return this.inboundService.receiveLine(id, dto);
+  }
+
+  @DefPost(":id/qc")
+  @RequirePermissions([PERMISSION_CODES.INBOUND.QC])
+  qc(@Param("id") id: string, @Body() dto: QcInboundDto) {
+    return this.inboundService.qc(id, dto);
+  }
+
+  @DefGet(":id/putaway/suggest")
+  @RequirePermissions([PERMISSION_CODES.INBOUND.PUTAWAY])
+  suggestPutaway(@Param("id") id: string, @Query() query: SuggestPutawayDto) {
+    return this.inboundService.suggestPutaway(id, query.lpnId);
   }
 
   @DefPost(":id/putaway")

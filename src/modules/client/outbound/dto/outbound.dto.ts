@@ -44,10 +44,14 @@ export class CreateOutboundItemDto {
 }
 
 export class CreateOutboundDto {
-  @ApiProperty({ example: "SO-2026-0001" })
+  @ApiPropertyOptional({
+    example: "SO-2026-0001",
+    description: "Omit to auto-generate from numbering config",
+  })
+  @IsOptional()
   @IsString()
   @MaxLength(50)
-  referenceNumber: string;
+  referenceNumber?: string;
 
   @ApiProperty()
   @IsUUID("4")

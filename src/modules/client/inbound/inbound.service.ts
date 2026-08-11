@@ -1,9 +1,16 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { InjectRepo } from "ape-nestjs-typeorm3-kit";
+import { In } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
-import { NSInbound, NSInventory, NSLocation, NSLpn } from "~/common/enums";
+import {
+  NSInbound,
+  NSInventory,
+  NSLocation,
+  NSLpn,
+  NSNumbering,
+} from "~/common/enums";
 import {
   InboundItemRepo,
   InboundRepo,
@@ -24,10 +31,12 @@ import {
   assertWarehouseAccess,
 } from "../@utils/warehouse-scope.util";
 import { InventoryService } from "../inventory/inventory.service";
+import { NumberingConfigService } from "../numbering-config/numbering-config.service";
 import {
   ConfirmPutawayDto,
   CreateInboundDto,
   ListInboundDto,
+  QcInboundDto,
   ReceiveInboundLineDto,
 } from "./dto";
 
@@ -47,6 +56,7 @@ export class InboundService {
     @InjectRepo(LpnRepo) private readonly lpnRepo: LpnRepo,
     @InjectRepo(InventoryRepo) private readonly inventoryRepo: InventoryRepo,
     private readonly inventoryService: InventoryService,
+    private readonly numberingConfigService: NumberingConfigService,
     private readonly eventEmitter: EventEmitter2,
     private readonly outboxService: OutboxService,
   ) {}
@@ -90,11 +100,18 @@ export class InboundService {
       if (!supplier) throw new BusinessException("Supplier not found");
     }
 
+    const referenceNumber =
+      dto.referenceNumber?.trim() ||
+      (await this.numberingConfigService.nextReference(
+        NSNumbering.EEntityType.INBOUND,
+        dto.warehouseId,
+      ));
+
     const existing = await this.inboundRepo.findOne({
       where: {
         tenantId,
         warehouseId: dto.warehouseId,
-        referenceNumber: dto.referenceNumber,
+        referenceNumber,
       },
     });
     if (existing) {
@@ -117,7 +134,7 @@ export class InboundService {
     const inbound = await this.inboundRepo.save(
       this.inboundRepo.create({
         tenantId,
-        referenceNumber: dto.referenceNumber,
+        referenceNumber,
         warehouseId: dto.warehouseId,
         supplierId: dto.supplierId ?? null,
         plannedArrivalDate: dto.plannedArrivalDate ?? null,
@@ -162,9 +179,7 @@ export class InboundService {
   async receiveLine(id: string, dto: ReceiveInboundLineDto) {
     const inbound = await this.findInboundOrFail(id, { items: true });
     if (inbound.status !== NSInbound.EInboundStatus.RECEIVING) {
-      throw new BusinessException(
-        `Cannot receive in status ${inbound.status}`,
-      );
+      throw new BusinessException(`Cannot receive in status ${inbound.status}`);
     }
 
     const item = inbound.items?.find((row) => row.id === dto.inboundItemId);
@@ -208,6 +223,7 @@ export class InboundService {
         fromLocationId: staging.id,
         quantity: dto.quantity,
         status: NSInbound.EPutawayTaskStatus.PENDING,
+        qcStatus: NSInbound.EQcStatus.PENDING,
       }),
     );
 
@@ -222,7 +238,6 @@ export class InboundService {
       inbound.status = NSInbound.EInboundStatus.RECEIVED;
       inbound.receivedDate = new Date();
       await this.inboundRepo.save(inbound);
-      // Critical integration event — outbox survives restart (M11)
       await this.outboxService.enqueue({
         eventName: "inbound.received",
         idempotencyKey: `inbound.received:${inbound.id}`,
@@ -239,15 +254,14 @@ export class InboundService {
   }
 
   @Transactional()
-  async confirmPutaway(id: string, dto: ConfirmPutawayDto) {
+  async qc(id: string, dto: QcInboundDto) {
     const inbound = await this.findInboundOrFail(id);
     if (
+      inbound.status !== NSInbound.EInboundStatus.RECEIVING &&
       inbound.status !== NSInbound.EInboundStatus.RECEIVED &&
       inbound.status !== NSInbound.EInboundStatus.PUTAWAY
     ) {
-      throw new BusinessException(
-        `Cannot putaway in status ${inbound.status}`,
-      );
+      throw new BusinessException(`Cannot QC in status ${inbound.status}`);
     }
 
     const task = await this.putawayTaskRepo.findOne({
@@ -259,6 +273,189 @@ export class InboundService {
       },
     });
     if (!task) throw new BusinessException("Pending putaway task not found");
+    if (task.qcStatus !== NSInbound.EQcStatus.PENDING) {
+      throw new BusinessException(`QC already decided: ${task.qcStatus}`);
+    }
+
+    const inboundItem = await this.inboundItemRepo.findOne({
+      where: {
+        id: task.inboundItemId,
+        tenantId: clientSessionContext.tenantId,
+      },
+    });
+    if (!inboundItem) throw new BusinessException("Inbound item not found");
+
+    const balance = await this.inventoryRepo.findOne({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        warehouseId: inbound.warehouseId,
+        productId: inboundItem.productId,
+        lpnId: dto.lpnId,
+        locationId: task.fromLocationId,
+        inventoryStatus: NSInventory.EStatus.GOOD,
+      } as any,
+    });
+    if (!balance) {
+      throw new BusinessException("Staging inventory not found for LPN");
+    }
+
+    task.qcNote = dto.note ?? null;
+
+    if (dto.result === NSInbound.EQcResult.PASS) {
+      task.qcStatus = NSInbound.EQcStatus.PASSED;
+      await this.putawayTaskRepo.save(task);
+    } else if (dto.result === NSInbound.EQcResult.FAIL) {
+      task.qcStatus = NSInbound.EQcStatus.FAILED;
+      task.status = NSInbound.EPutawayTaskStatus.CANCELLED;
+      await this.putawayTaskRepo.save(task);
+      await this.inventoryService.hold({
+        inventoryId: balance.id!,
+        targetStatus: NSInventory.EStatus.QA_HOLD,
+        reason: dto.note ?? `INBOUND_QC_FAIL:${inbound.id}`,
+      });
+    } else {
+      task.qcStatus = NSInbound.EQcStatus.DAMAGED;
+      task.status = NSInbound.EPutawayTaskStatus.CANCELLED;
+      await this.putawayTaskRepo.save(task);
+      await this.inventoryService.hold({
+        inventoryId: balance.id!,
+        targetStatus: NSInventory.EStatus.DAMAGED,
+        reason: dto.note ?? `INBOUND_QC_DAMAGE:${inbound.id}`,
+      });
+    }
+
+    await this.outboxService.enqueue({
+      eventName: "inbound.checked",
+      idempotencyKey: `inbound.checked:${inbound.id}:${dto.lpnId}`,
+      tenantId: inbound.tenantId,
+      payload: {
+        inboundId: inbound.id,
+        lpnId: dto.lpnId,
+        result: dto.result,
+        warehouseId: inbound.warehouseId,
+        tenantId: inbound.tenantId,
+      },
+    });
+
+    return this.detail(id);
+  }
+
+  async suggestPutaway(id: string, lpnId: string) {
+    const inbound = await this.findInboundOrFail(id);
+    const task = await this.putawayTaskRepo.findOne({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        inboundId: inbound.id,
+        lpnId,
+        status: NSInbound.EPutawayTaskStatus.PENDING,
+      },
+    });
+    if (!task) throw new BusinessException("Pending putaway task not found");
+
+    const inboundItem = await this.inboundItemRepo.findOne({
+      where: {
+        id: task.inboundItemId,
+        tenantId: clientSessionContext.tenantId,
+      },
+    });
+    if (!inboundItem) throw new BusinessException("Inbound item not found");
+
+    const locations = await this.locationRepo.find({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        warehouseId: inbound.warehouseId,
+        locationType: NSLocation.ELocationType.STORAGE,
+        status: NSLocation.EStatus.ACTIVE,
+      },
+      order: { code: "ASC" },
+    });
+    if (!locations.length) {
+      return {
+        lpnId,
+        productId: inboundItem.productId,
+        qcStatus: task.qcStatus,
+        suggestions: [],
+      };
+    }
+
+    const locationIds = locations.map((loc) => loc.id);
+    const balances = await this.inventoryRepo.find({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        warehouseId: inbound.warehouseId,
+        locationId: In(locationIds),
+      } as any,
+    });
+
+    const occupancy = new Map<string, number>();
+    const sameProduct = new Set<string>();
+    for (const bal of balances) {
+      occupancy.set(
+        bal.locationId,
+        (occupancy.get(bal.locationId) ?? 0) + bal.quantity,
+      );
+      if (
+        bal.productId === inboundItem.productId &&
+        bal.inventoryStatus === NSInventory.EStatus.GOOD
+      ) {
+        sameProduct.add(bal.locationId);
+      }
+    }
+
+    const ranked = locations
+      .map((loc) => {
+        const qty = occupancy.get(loc.id) ?? 0;
+        const affinity = sameProduct.has(loc.id);
+        return {
+          locationId: loc.id,
+          code: loc.code,
+          name: loc.name,
+          occupiedQuantity: qty,
+          sameProduct: affinity,
+          reason: affinity
+            ? "Same product already stored"
+            : qty === 0
+              ? "Empty STORAGE bin"
+              : "Lightest STORAGE occupancy",
+          score: (affinity ? 0 : 1000) + qty,
+        };
+      })
+      .sort((a, b) => a.score - b.score || a.code.localeCompare(b.code))
+      .slice(0, 5)
+      .map(({ score: _score, ...rest }) => rest);
+
+    return {
+      lpnId,
+      productId: inboundItem.productId,
+      qcStatus: task.qcStatus,
+      suggestions: ranked,
+    };
+  }
+
+  @Transactional()
+  async confirmPutaway(id: string, dto: ConfirmPutawayDto) {
+    const inbound = await this.findInboundOrFail(id);
+    if (
+      inbound.status !== NSInbound.EInboundStatus.RECEIVED &&
+      inbound.status !== NSInbound.EInboundStatus.PUTAWAY
+    ) {
+      throw new BusinessException(`Cannot putaway in status ${inbound.status}`);
+    }
+
+    const task = await this.putawayTaskRepo.findOne({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        inboundId: inbound.id,
+        lpnId: dto.lpnId,
+        status: NSInbound.EPutawayTaskStatus.PENDING,
+      },
+    });
+    if (!task) throw new BusinessException("Pending putaway task not found");
+    if (task.qcStatus !== NSInbound.EQcStatus.PASSED) {
+      throw new BusinessException(
+        `QC must PASS before putaway (current: ${task.qcStatus})`,
+      );
+    }
 
     const toLocation = await this.locationRepo.findOne({
       where: {

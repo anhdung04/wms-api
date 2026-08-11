@@ -70,3 +70,5 @@ export * from "./webhook/webhook-delivery.entity";
 export * from "./webhook/webhook-delivery.repo";
 export * from "./outbox/outbox-message.entity";
 export * from "./outbox/outbox-message.repo";
+export * from "./numbering-config/numbering-config.entity";
+export * from "./numbering-config/numbering-config.repo";

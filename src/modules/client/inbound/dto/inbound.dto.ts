@@ -55,10 +55,14 @@ export class CreateInboundItemDto {
 }
 
 export class CreateInboundDto {
-  @ApiProperty({ example: "ASN-2026-0001" })
+  @ApiPropertyOptional({
+    example: "ASN-2026-0001",
+    description: "Omit to auto-generate from numbering config",
+  })
+  @IsOptional()
   @IsString()
   @MaxLength(50)
-  referenceNumber: string;
+  referenceNumber?: string;
 
   @ApiProperty()
   @IsUUID("4")
@@ -131,4 +135,26 @@ export class ConfirmPutawayDto {
   @ApiProperty({ description: "Target STORAGE location" })
   @IsUUID("4")
   toLocationId: string;
+}
+
+export class QcInboundDto {
+  @ApiProperty()
+  @IsUUID("4")
+  lpnId: string;
+
+  @ApiProperty({ enum: NSInbound.EQcResult })
+  @IsEnum(NSInbound.EQcResult)
+  result: NSInbound.EQcResult;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
+}
+
+export class SuggestPutawayDto {
+  @ApiProperty({ description: "LPN awaiting putaway" })
+  @IsUUID("4")
+  lpnId: string;
 }

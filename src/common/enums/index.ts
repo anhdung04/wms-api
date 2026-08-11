@@ -10,3 +10,4 @@ export * from "./outbound.enum";
 export * from "./billing.enum";
 export * from "./integration.enum";
 export * from "./outbox.enum";
+export * from "./numbering.enum";

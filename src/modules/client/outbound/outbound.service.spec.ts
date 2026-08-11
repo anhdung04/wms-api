@@ -17,6 +17,7 @@ import {
   WarehouseRepo,
 } from "~/domains/primary";
 import { InventoryService } from "../inventory/inventory.service";
+import { NumberingConfigService } from "../numbering-config/numbering-config.service";
 import { OutboundService } from "./outbound.service";
 
 jest.mock("typeorm-transactional", () => ({
@@ -118,6 +119,10 @@ describe("OutboundService", () => {
         { provide: LocationRepo, useValue: locationRepo },
         { provide: InventoryRepo, useValue: inventoryRepo },
         { provide: InventoryService, useValue: inventoryService },
+        {
+          provide: NumberingConfigService,
+          useValue: { nextReference: jest.fn().mockResolvedValue("SO-0001") },
+        },
         { provide: EventEmitter2, useValue: eventEmitter },
         { provide: OutboxService, useValue: outboxService },
       ],

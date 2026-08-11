@@ -32,13 +32,20 @@ Default local DB from `.env.example`: `postgres://wms:wms@localhost:5432/wms_dev
 | Flow | Path |
 |------|------|
 | Auth | `POST /api/client/auth/login` → JWT |
-| Inbound receive/putaway | `/api/client/inbound/*` |
+| Inbound receive/QC/putaway | `/api/client/inbound/*` |
+| Numbering configs | `/api/client/numbering-configs` |
 | Outbound allocate→ship | `/api/client/outbound/*` |
 | Billing contract + invoice | `/api/client/billing/*` |
 | Dashboard / reports | `/api/client/dashboard/*`, reporting routes |
 | Partner API key | `X-Api-Key` on `/api/v1/*` |
 | Webhooks | Client webhook endpoints; delivery via BullMQ |
 | Observability | `/health/live`, `/health/ready`, `/metrics` |
+
+## Floor integrity (M12)
+
+- Auto document numbers via **numbering configs** (optional `referenceNumber` on create)
+- **QC** after receive: PASS → putaway; FAIL → `QA_HOLD`; DAMAGE → `DAMAGED`
+- Putaway **suggest**: prefer same-product STORAGE, else empty/light bins
 
 ## Hardening (M11)
 
