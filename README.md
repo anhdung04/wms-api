@@ -35,11 +35,18 @@ Default local DB from `.env.example`: `postgres://wms:wms@localhost:5432/wms_dev
 | Inbound receive/QC/putaway | `/api/client/inbound/*` |
 | Numbering configs | `/api/client/numbering-configs` |
 | Outbound allocate→ship | `/api/client/outbound/*` |
+| Handover to carrier | `/api/client/handover/sessions/*` |
 | Billing contract + invoice | `/api/client/billing/*` |
 | Dashboard / reports | `/api/client/dashboard/*`, reporting routes |
 | Partner API key | `X-Api-Key` on `/api/v1/*` |
 | Webhooks | Client webhook endpoints; delivery via BullMQ |
 | Observability | `/health/live`, `/health/ready`, `/metrics` |
+
+## Outbound realism (M13)
+
+- Allocate **FIFO | FEFO**; optional **partial allocate** when stock short
+- **Short-pick** with `quantity` on pick; pack **line contents**
+- **Shipment** on ship + **handover** session to carrier
 
 ## Floor integrity (M12)
 

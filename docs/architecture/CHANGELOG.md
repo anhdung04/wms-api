@@ -1,5 +1,13 @@
 # Architecture Changelog
 
+## M13 — Outbound realism (feat/outbound-realism)
+
+- Allocate `strategy` FIFO|FEFO + optional `allowPartial` short-allocate
+- Short-pick via pick `quantity` < allocated (`SHORT_PICKED` + outbox)
+- Pack contents (`pack_items`); auto from PICKED allocations when omitted
+- Shipment record on ship (carrier/tracking); thin handover sessions
+- Outbox: `picking.short_picked`, `handover.completed`; enrich `outbound.shipped`
+
 ## M12 — Floor integrity (feat/floor-integrity)
 
 - Numbering config + auto `referenceNumber` on inbound/outbound create

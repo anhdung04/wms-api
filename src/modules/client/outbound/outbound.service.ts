@@ -4,17 +4,25 @@ import { InjectRepo } from "ape-nestjs-typeorm3-kit";
 import { In, MoreThan } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
-import { NSInventory, NSLocation, NSNumbering, NSOutbound } from "~/common/enums";
 import {
+  NSInventory,
+  NSLocation,
+  NSNumbering,
+  NSOutbound,
+} from "~/common/enums";
+import {
+  CarrierRepo,
   CustomerRepo,
   InventoryAllocationRepo,
   InventoryRepo,
   LocationRepo,
   OutboundItemRepo,
   OutboundRepo,
+  PackItemRepo,
   PackRepo,
   PickTaskRepo,
   ProductRepo,
+  ShipmentRepo,
   UomRepo,
   WarehouseRepo,
 } from "~/domains/primary";
@@ -29,10 +37,12 @@ import {
 import { InventoryService } from "../inventory/inventory.service";
 import { NumberingConfigService } from "../numbering-config/numbering-config.service";
 import {
+  AllocateOutboundDto,
   ConfirmPickDto,
   CreateOutboundDto,
   ListOutboundDto,
   PackOutboundDto,
+  ShipOutboundDto,
 } from "./dto";
 
 @Injectable()
@@ -45,6 +55,9 @@ export class OutboundService {
     private readonly allocationRepo: InventoryAllocationRepo,
     @InjectRepo(PickTaskRepo) private readonly pickTaskRepo: PickTaskRepo,
     @InjectRepo(PackRepo) private readonly packRepo: PackRepo,
+    @InjectRepo(PackItemRepo) private readonly packItemRepo: PackItemRepo,
+    @InjectRepo(ShipmentRepo) private readonly shipmentRepo: ShipmentRepo,
+    @InjectRepo(CarrierRepo) private readonly carrierRepo: CarrierRepo,
     @InjectRepo(WarehouseRepo) private readonly warehouseRepo: WarehouseRepo,
     @InjectRepo(CustomerRepo) private readonly customerRepo: CustomerRepo,
     @InjectRepo(ProductRepo) private readonly productRepo: ProductRepo,
@@ -158,9 +171,9 @@ export class OutboundService {
     return { ...outbound, items };
   }
 
-  /** Soft-reserve GOOD STORAGE stock FIFO (createdDate ASC). No oversell. */
+  /** Soft-reserve GOOD STORAGE stock (FIFO or FEFO). Optional short-allocate. */
   @Transactional()
-  async allocate(id: string) {
+  async allocate(id: string, dto: AllocateOutboundDto = {}) {
     const outbound = await this.findOutboundOrFail(id, { items: true });
     if (outbound.status !== NSOutbound.EOutboundStatus.PENDING) {
       throw new BusinessException(
@@ -169,14 +182,18 @@ export class OutboundService {
     }
 
     const tenantId = clientSessionContext.tenantId;
+    const strategy = dto.strategy ?? NSOutbound.EAllocationLogic.FIFO;
+    const allowPartial = dto.allowPartial === true;
+    let totalAllocated = 0;
 
     for (const item of outbound.items ?? []) {
       let remaining = item.requestedQuantity - item.allocatedQuantity;
       if (remaining <= 0) continue;
 
-      const candidates = await this.findFifoStorageBalances(
+      const candidates = await this.findAllocatableBalances(
         outbound.warehouseId,
         item.productId,
+        strategy,
       );
 
       for (const balance of candidates) {
@@ -201,14 +218,19 @@ export class OutboundService {
 
         remaining -= take;
         item.allocatedQuantity += take;
+        totalAllocated += take;
       }
 
-      if (remaining > 0) {
+      if (remaining > 0 && !allowPartial) {
         throw new BusinessException(
           `Insufficient stock to allocate product ${item.productId} (short ${remaining})`,
         );
       }
       await this.outboundItemRepo.save(item);
+    }
+
+    if (totalAllocated === 0) {
+      throw new BusinessException("No stock available to allocate");
     }
 
     outbound.status = NSOutbound.EOutboundStatus.ALLOCATED;
@@ -248,12 +270,18 @@ export class OutboundService {
     return this.detail(id);
   }
 
-  /** Move allocated stock STORAGE → STAGING; creates pick tasks. */
+  /** Move allocated stock STORAGE → STAGING; supports short-pick qty. */
   @Transactional()
   async pick(id: string, dto: ConfirmPickDto = {}) {
     const outbound = await this.findOutboundOrFail(id);
     if (outbound.status !== NSOutbound.EOutboundStatus.ALLOCATED) {
       throw new BusinessException(`Cannot pick in status ${outbound.status}`);
+    }
+
+    if (dto.quantity != null && !dto.allocationId) {
+      throw new BusinessException(
+        "quantity requires allocationId for short-pick",
+      );
     }
 
     const staging = await this.resolveStagingLocation(
@@ -273,11 +301,24 @@ export class OutboundService {
       throw new BusinessException("No ALLOCATED lines to pick");
     }
 
+    let anyShort = false;
+
     for (const allocation of allocations) {
+      const pickQty = dto.quantity ?? allocation.quantity;
+      if (pickQty > allocation.quantity) {
+        throw new BusinessException(
+          `Pick qty ${pickQty} exceeds allocated ${allocation.quantity}`,
+        );
+      }
+      const isShort = pickQty < allocation.quantity;
+      if (isShort) anyShort = true;
+
+      allocation.quantity = pickQty;
+
       const { target } = await this.inventoryService.move({
         inventoryId: allocation.inventoryId,
         toLocationId: staging.id!,
-        quantity: allocation.quantity,
+        quantity: pickQty,
         notes: `OUTBOUND_PICK:${outbound.id}`,
       });
 
@@ -288,8 +329,10 @@ export class OutboundService {
           allocationId: allocation.id,
           fromLocationId: allocation.locationId,
           toLocationId: staging.id,
-          quantity: allocation.quantity,
-          status: NSOutbound.EPickTaskStatus.COMPLETED,
+          quantity: pickQty,
+          status: isShort
+            ? NSOutbound.EPickTaskStatus.SHORT_PICKED
+            : NSOutbound.EPickTaskStatus.COMPLETED,
         }),
       );
 
@@ -305,7 +348,7 @@ export class OutboundService {
         },
       });
       if (item) {
-        item.pickedQuantity += allocation.quantity;
+        item.pickedQuantity += pickQty;
         await this.outboundItemRepo.save(item);
       }
     }
@@ -329,8 +372,21 @@ export class OutboundService {
           outboundId: outbound.id,
           warehouseId: outbound.warehouseId,
           tenantId: outbound.tenantId,
+          shortPicked: anyShort,
         },
       });
+      if (anyShort) {
+        await this.outboxService.enqueue({
+          eventName: "picking.short_picked",
+          idempotencyKey: `picking.short_picked:${outbound.id}`,
+          tenantId: outbound.tenantId,
+          payload: {
+            outboundId: outbound.id,
+            warehouseId: outbound.warehouseId,
+            tenantId: outbound.tenantId,
+          },
+        });
+      }
     }
 
     return this.detail(id);
@@ -338,14 +394,15 @@ export class OutboundService {
 
   @Transactional()
   async pack(id: string, dto: PackOutboundDto = {}) {
-    const outbound = await this.findOutboundOrFail(id);
+    const outbound = await this.findOutboundOrFail(id, { items: true });
     if (outbound.status !== NSOutbound.EOutboundStatus.PICKED) {
       throw new BusinessException(`Cannot pack in status ${outbound.status}`);
     }
 
-    await this.packRepo.save(
+    const tenantId = clientSessionContext.tenantId;
+    const pack = await this.packRepo.save(
       this.packRepo.create({
-        tenantId: clientSessionContext.tenantId,
+        tenantId,
         outboundId: outbound.id,
         status: NSOutbound.EPackStatus.COMPLETED,
         packageCount: dto.packageCount ?? 1,
@@ -353,22 +410,84 @@ export class OutboundService {
       }),
     );
 
+    let lines = dto.items;
+    if (!lines?.length) {
+      const picked = await this.allocationRepo.find({
+        where: {
+          tenantId,
+          outboundId: outbound.id,
+          status: NSOutbound.EAllocationStatus.PICKED,
+        },
+      });
+      const byItem = new Map<string, number>();
+      for (const row of picked) {
+        byItem.set(
+          row.outboundItemId,
+          (byItem.get(row.outboundItemId) ?? 0) + row.quantity,
+        );
+      }
+      lines = [...byItem.entries()].map(([outboundItemId, quantity]) => ({
+        outboundItemId,
+        quantity,
+      }));
+    }
+
+    if (!lines.length) {
+      throw new BusinessException("No pack contents to record");
+    }
+
+    for (const line of lines) {
+      const item = (outbound.items ?? []).find(
+        (row) => row.id === line.outboundItemId,
+      );
+      if (!item) {
+        throw new BusinessException(
+          `Outbound item not found: ${line.outboundItemId}`,
+        );
+      }
+      if (line.quantity > item.pickedQuantity) {
+        throw new BusinessException(
+          `Pack qty ${line.quantity} exceeds picked ${item.pickedQuantity} for item ${item.id}`,
+        );
+      }
+      await this.packItemRepo.save(
+        this.packItemRepo.create({
+          tenantId,
+          packId: pack.id,
+          outboundItemId: item.id,
+          productId: item.productId,
+          quantity: line.quantity,
+          batchNumber: line.batchNumber ?? null,
+          expiryDate: line.expiryDate ?? null,
+        }),
+      );
+    }
+
     outbound.status = NSOutbound.EOutboundStatus.PACKED;
     await this.outboundRepo.save(outbound);
     return this.detail(id);
   }
 
-  /** Deduct staging stock for picked allocations; ship only when PACKED. */
+  /** Deduct staging stock; create shipment record; complete outbound. */
   @Transactional()
-  async ship(id: string) {
+  async ship(id: string, dto: ShipOutboundDto = {}) {
     const outbound = await this.findOutboundOrFail(id);
     if (outbound.status !== NSOutbound.EOutboundStatus.PACKED) {
       throw new BusinessException(`Cannot ship in status ${outbound.status}`);
     }
 
+    const tenantId = clientSessionContext.tenantId;
+
+    if (dto.carrierId) {
+      const carrier = await this.carrierRepo.findOne({
+        where: { id: dto.carrierId, tenantId },
+      });
+      if (!carrier) throw new BusinessException("Carrier not found");
+    }
+
     const allocations = await this.allocationRepo.find({
       where: {
-        tenantId: clientSessionContext.tenantId,
+        tenantId,
         outboundId: outbound.id,
         status: NSOutbound.EAllocationStatus.PICKED,
       },
@@ -387,7 +506,7 @@ export class OutboundService {
       const item = await this.outboundItemRepo.findOne({
         where: {
           id: allocation.outboundItemId,
-          tenantId: clientSessionContext.tenantId,
+          tenantId,
         },
       });
       if (item) {
@@ -395,6 +514,18 @@ export class OutboundService {
         await this.outboundItemRepo.save(item);
       }
     }
+
+    const shipment = await this.shipmentRepo.save(
+      this.shipmentRepo.create({
+        tenantId,
+        outboundId: outbound.id,
+        warehouseId: outbound.warehouseId,
+        carrierId: dto.carrierId ?? null,
+        trackingNumber: dto.trackingNumber ?? null,
+        status: NSOutbound.EShipmentStatus.DISPATCHED,
+        shippedAt: new Date(),
+      }),
+    );
 
     outbound.status = NSOutbound.EOutboundStatus.SHIPPED;
     outbound.shippedDate = new Date();
@@ -406,8 +537,11 @@ export class OutboundService {
       tenantId: outbound.tenantId,
       payload: {
         outboundId: outbound.id,
+        shipmentId: shipment.id,
         warehouseId: outbound.warehouseId,
         tenantId: outbound.tenantId,
+        carrierId: dto.carrierId ?? null,
+        trackingNumber: dto.trackingNumber ?? null,
       },
     });
 
@@ -451,9 +585,10 @@ export class OutboundService {
     return this.outboundRepo.save(outbound);
   }
 
-  private async findFifoStorageBalances(
+  private async findAllocatableBalances(
     warehouseId: string,
     productId: string,
+    strategy: NSOutbound.EAllocationLogic,
   ): Promise<InventoryEntity[]> {
     const tenantId = clientSessionContext.tenantId;
     const storageLocations = await this.locationRepo.find({
@@ -469,7 +604,7 @@ export class OutboundService {
     }
 
     const locationIds = storageLocations.map((loc) => loc.id!);
-    return this.inventoryRepo.find({
+    const balances = await this.inventoryRepo.find({
       where: {
         tenantId,
         warehouseId,
@@ -478,7 +613,37 @@ export class OutboundService {
         locationId: In(locationIds),
         quantity: MoreThan(0),
       } as any,
-      order: { createdDate: "ASC", expiryDate: "ASC" },
+    });
+
+    return this.sortBalances(balances, strategy);
+  }
+
+  private sortBalances(
+    balances: InventoryEntity[],
+    strategy: NSOutbound.EAllocationLogic,
+  ): InventoryEntity[] {
+    const created = (row: InventoryEntity) =>
+      new Date(row.createdDate as Date).getTime();
+
+    if (strategy === NSOutbound.EAllocationLogic.FEFO) {
+      return [...balances].sort((a, b) => {
+        const ae = a.expiryDate;
+        const be = b.expiryDate;
+        if (!ae && !be) return created(a) - created(b);
+        if (!ae) return 1;
+        if (!be) return -1;
+        if (ae !== be) return ae < be ? -1 : 1;
+        return created(a) - created(b);
+      });
+    }
+
+    // FIFO: oldest receipt first; expiry as tie-break
+    return [...balances].sort((a, b) => {
+      const c = created(a) - created(b);
+      if (c !== 0) return c;
+      const ae = a.expiryDate ?? "9999-12-31";
+      const be = b.expiryDate ?? "9999-12-31";
+      return ae < be ? -1 : ae > be ? 1 : 0;
     });
   }
 

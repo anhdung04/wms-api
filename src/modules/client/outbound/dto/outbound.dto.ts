@@ -3,6 +3,7 @@ import { Type } from "class-transformer";
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -81,6 +82,25 @@ export class CreateOutboundDto {
   items: CreateOutboundItemDto[];
 }
 
+export class AllocateOutboundDto {
+  @ApiPropertyOptional({
+    enum: NSOutbound.EAllocationLogic,
+    default: NSOutbound.EAllocationLogic.FIFO,
+  })
+  @IsOptional()
+  @IsEnum(NSOutbound.EAllocationLogic)
+  strategy?: NSOutbound.EAllocationLogic;
+
+  @ApiPropertyOptional({
+    description:
+      "When true, allocate available qty even if short of requested (short-allocate)",
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowPartial?: boolean;
+}
+
 export class ConfirmPickDto {
   @ApiPropertyOptional({
     description: "Omit to pick all pending allocations",
@@ -90,11 +110,42 @@ export class ConfirmPickDto {
   allocationId?: string;
 
   @ApiPropertyOptional({
+    description:
+      "Pick qty for a single allocation; omit = full. Less than allocated = short-pick",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  quantity?: number;
+
+  @ApiPropertyOptional({
     description: "STAGING location; omit to use first STAGING in warehouse",
   })
   @IsOptional()
   @IsUUID("4")
   stagingLocationId?: string;
+}
+
+export class PackOutboundItemDto {
+  @ApiProperty()
+  @IsUUID("4")
+  outboundItemId: string;
+
+  @ApiProperty({ example: 5 })
+  @IsInt()
+  @Min(1)
+  quantity: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  batchNumber?: string;
+
+  @ApiPropertyOptional({ example: "2027-01-31" })
+  @IsOptional()
+  @IsDateString()
+  expiryDate?: string;
 }
 
 export class PackOutboundDto {
@@ -103,4 +154,27 @@ export class PackOutboundDto {
   @IsInt()
   @Min(1)
   packageCount?: number;
+
+  @ApiPropertyOptional({
+    type: [PackOutboundItemDto],
+    description: "Omit to auto-build pack lines from PICKED allocations",
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PackOutboundItemDto)
+  items?: PackOutboundItemDto[];
+}
+
+export class ShipOutboundDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID("4")
+  carrierId?: string;
+
+  @ApiPropertyOptional({ example: "VN123456789" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  trackingNumber?: string;
 }

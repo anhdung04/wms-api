@@ -4,15 +4,18 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { BusinessException } from "~/@systems/exceptions";
 import { NSInventory, NSLocation, NSOutbound } from "~/common/enums";
 import {
+  CarrierRepo,
   CustomerRepo,
   InventoryAllocationRepo,
   InventoryRepo,
   LocationRepo,
   OutboundItemRepo,
   OutboundRepo,
+  PackItemRepo,
   PackRepo,
   PickTaskRepo,
   ProductRepo,
+  ShipmentRepo,
   UomRepo,
   WarehouseRepo,
 } from "~/domains/primary";
@@ -39,6 +42,8 @@ describe("OutboundService", () => {
   let allocationRepo: Record<string, jest.Mock>;
   let pickTaskRepo: Record<string, jest.Mock>;
   let packRepo: Record<string, jest.Mock>;
+  let packItemRepo: Record<string, jest.Mock>;
+  let shipmentRepo: Record<string, jest.Mock>;
   let locationRepo: Record<string, jest.Mock>;
   let inventoryRepo: Record<string, jest.Mock>;
   let inventoryService: { adjust: jest.Mock; move: jest.Mock };
@@ -89,7 +94,15 @@ describe("OutboundService", () => {
       create: jest.fn((row) => ({ ...row })),
     };
     packRepo = {
+      save: jest.fn(async (row) => ({ id: row.id ?? "pack-1", ...row })),
+      create: jest.fn((row) => ({ ...row })),
+    };
+    packItemRepo = {
       save: jest.fn(async (row) => row),
+      create: jest.fn((row) => ({ ...row })),
+    };
+    shipmentRepo = {
+      save: jest.fn(async (row) => ({ id: row.id ?? "shp-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
     };
     locationRepo = { find: jest.fn(), findOne: jest.fn() };
@@ -112,6 +125,9 @@ describe("OutboundService", () => {
         { provide: InventoryAllocationRepo, useValue: allocationRepo },
         { provide: PickTaskRepo, useValue: pickTaskRepo },
         { provide: PackRepo, useValue: packRepo },
+        { provide: PackItemRepo, useValue: packItemRepo },
+        { provide: ShipmentRepo, useValue: shipmentRepo },
+        { provide: CarrierRepo, useValue: { findOne: jest.fn() } },
         { provide: WarehouseRepo, useValue: { findOne: jest.fn() } },
         { provide: CustomerRepo, useValue: { findOne: jest.fn() } },
         { provide: ProductRepo, useValue: { findOne: jest.fn() } },
@@ -195,6 +211,125 @@ describe("OutboundService", () => {
         expect.objectContaining({ inventoryId: "inv-new", quantity: 4 }),
       );
     });
+
+    it("allocates FEFO by earliest expiry first", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(makeOutbound())
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.ALLOCATED }),
+        );
+      locationRepo.find.mockResolvedValue([
+        { id: "sto-1", locationType: NSLocation.ELocationType.STORAGE },
+      ]);
+      inventoryRepo.find.mockResolvedValue([
+        {
+          id: "inv-later",
+          productId: "prod-1",
+          locationId: "sto-1",
+          quantity: 10,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          expiryDate: "2027-06-01",
+          createdDate: new Date("2026-01-01"),
+        },
+        {
+          id: "inv-soon",
+          productId: "prod-1",
+          locationId: "sto-1",
+          quantity: 10,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          expiryDate: "2026-09-01",
+          createdDate: new Date("2026-02-01"),
+        },
+      ]);
+      allocationRepo.find.mockResolvedValue([]);
+
+      await service.allocate("out-1", {
+        strategy: NSOutbound.EAllocationLogic.FEFO,
+      });
+
+      expect(allocationRepo.create).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ inventoryId: "inv-soon", quantity: 10 }),
+      );
+    });
+
+    it("allowPartial allocates available qty when short", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(makeOutbound())
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.ALLOCATED }),
+        );
+      locationRepo.find.mockResolvedValue([
+        { id: "sto-1", locationType: NSLocation.ELocationType.STORAGE },
+      ]);
+      inventoryRepo.find.mockResolvedValue([
+        {
+          id: "inv-1",
+          productId: "prod-1",
+          locationId: "sto-1",
+          quantity: 3,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          createdDate: new Date("2026-01-01"),
+        },
+      ]);
+      allocationRepo.find.mockResolvedValue([]);
+
+      await service.allocate("out-1", { allowPartial: true });
+
+      expect(allocationRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ inventoryId: "inv-1", quantity: 3 }),
+      );
+      expect(outboundItemRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ allocatedQuantity: 3 }),
+      );
+    });
+  });
+
+  describe("pick", () => {
+    it("short-picks when quantity less than allocated", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.ALLOCATED }),
+        )
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.PICKED }),
+        );
+      locationRepo.findOne.mockResolvedValue({
+        id: "stg-1",
+        warehouseId: "wh-1",
+        locationType: NSLocation.ELocationType.STAGING,
+      });
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          inventoryId: "inv-1",
+          locationId: "sto-1",
+          quantity: 10,
+          status: NSOutbound.EAllocationStatus.ALLOCATED,
+        },
+      ]);
+      allocationRepo.count.mockResolvedValue(0);
+      outboundItemRepo.findOne.mockResolvedValue({
+        id: "item-1",
+        pickedQuantity: 0,
+      });
+
+      await service.pick("out-1", { allocationId: "alloc-1", quantity: 4 });
+
+      expect(inventoryService.move).toHaveBeenCalledWith(
+        expect.objectContaining({ quantity: 4 }),
+      );
+      expect(pickTaskRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quantity: 4,
+          status: NSOutbound.EPickTaskStatus.SHORT_PICKED,
+        }),
+      );
+      expect(outboxService.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({ eventName: "picking.short_picked" }),
+      );
+    });
   });
 
   describe("ship", () => {
@@ -238,11 +373,15 @@ describe("OutboundService", () => {
           delta: -10,
         }),
       );
+      expect(shipmentRepo.save).toHaveBeenCalled();
       expect(outboxService.enqueue).toHaveBeenCalledWith(
         expect.objectContaining({
           eventName: "outbound.shipped",
           idempotencyKey: "outbound.shipped:out-1",
-          payload: expect.objectContaining({ outboundId: "out-1" }),
+          payload: expect.objectContaining({
+            outboundId: "out-1",
+            shipmentId: "shp-1",
+          }),
         }),
       );
     });

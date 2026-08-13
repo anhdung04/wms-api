@@ -18,10 +18,30 @@ export namespace NSOutbound {
   export enum EPickTaskStatus {
     PENDING = "PENDING",
     COMPLETED = "COMPLETED",
+    SHORT_PICKED = "SHORT_PICKED",
   }
 
   export enum EPackStatus {
     PENDING = "PENDING",
     COMPLETED = "COMPLETED",
+  }
+
+  /** Soft-reserve ordering when allocating STORAGE stock (M13). */
+  export enum EAllocationLogic {
+    FIFO = "FIFO",
+    FEFO = "FEFO",
+  }
+
+  export enum EShipmentStatus {
+    CREATED = "CREATED",
+    DISPATCHED = "DISPATCHED",
+    DELIVERED = "DELIVERED",
+    CANCELLED = "CANCELLED",
+  }
+
+  export enum EHandoverStatus {
+    IN_PROGRESS = "IN_PROGRESS",
+    COMPLETED = "COMPLETED",
+    CANCELLED = "CANCELLED",
   }
 }
