@@ -45,6 +45,11 @@ export class OutboundEntity extends PrimaryBaseEntity {
   @Column({ type: "text", nullable: true })
   note?: string | null;
 
+  @ApiPropertyOptional({ description: "Pick wave this outbound belongs to (M16)" })
+  @Column({ type: "uuid", nullable: true })
+  @Index()
+  waveId?: string | null;
+
   @ManyToOne(() => WarehouseEntity)
   @JoinColumn({ name: "warehouseId" })
   warehouse: WarehouseEntity;

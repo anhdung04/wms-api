@@ -361,19 +361,34 @@ export class OutboundService {
         notes: `OUTBOUND_PICK:${outbound.id}`,
       });
 
-      await this.pickTaskRepo.save(
-        this.pickTaskRepo.create({
+      const pendingTask = await this.pickTaskRepo.findOne({
+        where: {
           tenantId: clientSessionContext.tenantId,
-          outboundId: outbound.id,
           allocationId: allocation.id,
-          fromLocationId: allocation.locationId,
-          toLocationId: staging.id,
-          quantity: pickQty,
-          status: isShort
-            ? NSOutbound.EPickTaskStatus.SHORT_PICKED
-            : NSOutbound.EPickTaskStatus.COMPLETED,
-        }),
-      );
+          status: NSOutbound.EPickTaskStatus.PENDING,
+        },
+      });
+      const taskStatus = isShort
+        ? NSOutbound.EPickTaskStatus.SHORT_PICKED
+        : NSOutbound.EPickTaskStatus.COMPLETED;
+      if (pendingTask) {
+        pendingTask.quantity = pickQty;
+        pendingTask.toLocationId = staging.id!;
+        pendingTask.status = taskStatus;
+        await this.pickTaskRepo.save(pendingTask);
+      } else {
+        await this.pickTaskRepo.save(
+          this.pickTaskRepo.create({
+            tenantId: clientSessionContext.tenantId,
+            outboundId: outbound.id,
+            allocationId: allocation.id,
+            fromLocationId: allocation.locationId,
+            toLocationId: staging.id,
+            quantity: pickQty,
+            status: taskStatus,
+          }),
+        );
+      }
 
       allocation.inventoryId = target.id!;
       allocation.locationId = staging.id!;

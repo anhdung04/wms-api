@@ -60,4 +60,12 @@ export namespace NSOutbound {
     REALLOCATE = "REALLOCATE",
     BACKORDER = "BACKORDER",
   }
+
+  /** Pick wave lifecycle (M16). */
+  export enum EWaveStatus {
+    CREATED = "CREATED",
+    RELEASED = "RELEASED",
+    COMPLETED = "COMPLETED",
+    CANCELLED = "CANCELLED",
+  }
 }

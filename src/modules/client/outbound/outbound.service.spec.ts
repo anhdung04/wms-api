@@ -100,6 +100,7 @@ describe("OutboundService", () => {
     pickTaskRepo = {
       save: jest.fn(async (row) => row),
       create: jest.fn((row) => ({ ...row })),
+      findOne: jest.fn().mockResolvedValue(null),
     };
     packRepo = {
       save: jest.fn(async (row) => ({ id: row.id ?? "pack-1", ...row })),

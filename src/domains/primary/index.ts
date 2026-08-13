@@ -82,3 +82,5 @@ export * from "./handover/handover-detail.entity";
 export * from "./handover/handover-detail.repo";
 export * from "./container/container.entity";
 export * from "./container/container.repo";
+export * from "./wave/wave.entity";
+export * from "./wave/wave.repo";

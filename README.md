@@ -35,12 +35,18 @@ Default local DB from `.env.example`: `postgres://wms:wms@localhost:5432/wms_dev
 | Inbound receive/QC/putaway | `/api/client/inbound/*` |
 | Numbering configs | `/api/client/numbering-configs` |
 | Outbound allocate→ship | `/api/client/outbound/*` |
+| Wave / pick assign | `/api/client/wave/*` |
 | Handover to carrier | `/api/client/handover/sessions/*` |
 | Billing contract + invoice | `/api/client/billing/*` |
 | Dashboard / reports | `/api/client/dashboard/*`, reporting routes |
 | Partner API key | `X-Api-Key` on `/api/v1/*` |
 | Webhooks | Client webhook endpoints; delivery via BullMQ |
 | Observability | `/health/live`, `/health/ready`, `/metrics` |
+
+## Wave + pick assign (M16)
+
+- Create wave from allocated outbounds → **release** PENDING pick tasks → **assign** picker
+- Routes: `/api/client/wave/*`
 
 ## Short-pick reallocate / backorder (M15)
 

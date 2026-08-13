@@ -1,5 +1,13 @@
 # Architecture Changelog
 
+## M16 — Wave + pick-task assign (feat/wave-pick-assign)
+
+- `Wave` groups ALLOCATED / PARTIALLY_ALLOCATED outbounds
+- Release creates **PENDING** `pick_tasks` (from→STAGING) + outbox `wave.released`
+- Assign picker (`assigneeMemberId`) to pending tasks; complete wave when none pending
+- Outbound pick completes existing PENDING task when present (else creates as before)
+- Permission `OUTBOUND.WAVE`
+
 ## M15 — Partial status + short-pick REALLOCATE / BACKORDER (feat/short-pick-reallocate)
 
 - Statuses: `PARTIALLY_ALLOCATED`, `BACKORDER`; line field `backorderQuantity`

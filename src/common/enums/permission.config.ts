@@ -83,6 +83,7 @@ export namespace NSPermissionConfig {
       SHIP: "OUTBOUND.SHIP",
       CANCEL: "OUTBOUND.CANCEL",
       HANDOVER: "OUTBOUND.HANDOVER",
+      WAVE: "OUTBOUND.WAVE",
     },
     BILLING: {
       VIEW: "BILLING.VIEW",
