@@ -71,6 +71,7 @@ describe("OutboundService", () => {
         allocatedQuantity: 0,
         pickedQuantity: 0,
         shippedQuantity: 0,
+        backorderQuantity: 0,
       },
     ],
     ...overrides,
@@ -85,6 +86,7 @@ describe("OutboundService", () => {
     };
     outboundItemRepo = {
       findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
       save: jest.fn(async (row) => row),
       create: jest.fn((row) => ({ ...row })),
     };
@@ -274,7 +276,9 @@ describe("OutboundService", () => {
       outboundRepo.findOne
         .mockResolvedValueOnce(makeOutbound())
         .mockResolvedValueOnce(
-          makeOutbound({ status: NSOutbound.EOutboundStatus.ALLOCATED }),
+          makeOutbound({
+            status: NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED,
+          }),
         );
       locationRepo.find.mockResolvedValue([
         { id: "sto-1", locationType: NSLocation.ELocationType.STORAGE },
@@ -299,11 +303,16 @@ describe("OutboundService", () => {
       expect(outboundItemRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ allocatedQuantity: 3 }),
       );
+      expect(outboundRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED,
+        }),
+      );
     });
   });
 
   describe("pick", () => {
-    it("short-picks when quantity less than allocated", async () => {
+    it("short-picks with BACKORDER and records backorderQuantity", async () => {
       outboundRepo.findOne
         .mockResolvedValueOnce(
           makeOutbound({ status: NSOutbound.EOutboundStatus.ALLOCATED }),
@@ -329,10 +338,26 @@ describe("OutboundService", () => {
       allocationRepo.count.mockResolvedValue(0);
       outboundItemRepo.findOne.mockResolvedValue({
         id: "item-1",
+        requestedQuantity: 10,
+        allocatedQuantity: 10,
         pickedQuantity: 0,
+        backorderQuantity: 0,
       });
+      outboundItemRepo.find.mockResolvedValue([
+        {
+          id: "item-1",
+          requestedQuantity: 10,
+          allocatedQuantity: 4,
+          pickedQuantity: 4,
+          backorderQuantity: 6,
+        },
+      ]);
 
-      await service.pick("out-1", { allocationId: "alloc-1", quantity: 4 });
+      await service.pick("out-1", {
+        allocationId: "alloc-1",
+        quantity: 4,
+        onShort: NSOutbound.EShortPickAction.BACKORDER,
+      });
 
       expect(inventoryService.move).toHaveBeenCalledWith(
         expect.objectContaining({ quantity: 4 }),
@@ -343,8 +368,130 @@ describe("OutboundService", () => {
           status: NSOutbound.EPickTaskStatus.SHORT_PICKED,
         }),
       );
+      expect(outboundItemRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pickedQuantity: 4,
+          allocatedQuantity: 4,
+          backorderQuantity: 6,
+        }),
+      );
       expect(outboxService.enqueue).toHaveBeenCalledWith(
         expect.objectContaining({ eventName: "picking.short_picked" }),
+      );
+    });
+
+    it("short-pick REALLOCATE with no stock marks gap as backorder", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(
+          makeOutbound({
+            status: NSOutbound.EOutboundStatus.ALLOCATED,
+            items: [
+              {
+                id: "item-1",
+                productId: "prod-1",
+                uomId: "uom-1",
+                requestedQuantity: 10,
+                allocatedQuantity: 10,
+                pickedQuantity: 0,
+                shippedQuantity: 0,
+                backorderQuantity: 0,
+              },
+            ],
+          }),
+        )
+        // tryReallocate → findOutboundOrFail
+        .mockResolvedValueOnce(
+          makeOutbound({
+            status: NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED,
+            items: [
+              {
+                id: "item-1",
+                productId: "prod-1",
+                uomId: "uom-1",
+                requestedQuantity: 10,
+                allocatedQuantity: 4,
+                pickedQuantity: 4,
+                shippedQuantity: 0,
+                backorderQuantity: 0,
+              },
+            ],
+          }),
+        )
+        // allocate → findOutboundOrFail (no stock → throws)
+        .mockResolvedValueOnce(
+          makeOutbound({
+            status: NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED,
+            items: [
+              {
+                id: "item-1",
+                productId: "prod-1",
+                uomId: "uom-1",
+                requestedQuantity: 10,
+                allocatedQuantity: 4,
+                pickedQuantity: 4,
+                shippedQuantity: 0,
+                backorderQuantity: 0,
+              },
+            ],
+          }),
+        )
+        // detail
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.PICKED }),
+        );
+      locationRepo.findOne.mockResolvedValue({
+        id: "stg-1",
+        warehouseId: "wh-1",
+        locationType: NSLocation.ELocationType.STAGING,
+      });
+      locationRepo.find.mockResolvedValue([
+        { id: "sto-1", locationType: NSLocation.ELocationType.STORAGE },
+      ]);
+      inventoryRepo.find.mockResolvedValue([]);
+      allocationRepo.find
+        .mockResolvedValueOnce([
+          {
+            id: "alloc-1",
+            outboundItemId: "item-1",
+            inventoryId: "inv-1",
+            locationId: "sto-1",
+            quantity: 10,
+            status: NSOutbound.EAllocationStatus.ALLOCATED,
+          },
+        ])
+        // tryReallocate before/after counts
+        .mockResolvedValue([]);
+      allocationRepo.count.mockResolvedValue(0);
+      outboundItemRepo.findOne.mockResolvedValue({
+        id: "item-1",
+        requestedQuantity: 10,
+        allocatedQuantity: 10,
+        pickedQuantity: 0,
+        backorderQuantity: 0,
+      });
+      outboundItemRepo.find.mockResolvedValue([
+        {
+          id: "item-1",
+          requestedQuantity: 10,
+          allocatedQuantity: 4,
+          pickedQuantity: 4,
+          backorderQuantity: 0,
+        },
+      ]);
+
+      await service.pick("out-1", {
+        allocationId: "alloc-1",
+        quantity: 4,
+        onShort: NSOutbound.EShortPickAction.REALLOCATE,
+      });
+
+      expect(outboundItemRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ backorderQuantity: 6 }),
+      );
+      expect(outboundRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: NSOutbound.EOutboundStatus.PICKED,
+        }),
       );
     });
   });

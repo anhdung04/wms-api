@@ -2,6 +2,8 @@ export namespace NSOutbound {
   export enum EOutboundStatus {
     PENDING = "PENDING",
     ALLOCATED = "ALLOCATED",
+    PARTIALLY_ALLOCATED = "PARTIALLY_ALLOCATED",
+    BACKORDER = "BACKORDER",
     PICKED = "PICKED",
     PACKED = "PACKED",
     SHIPPED = "SHIPPED",
@@ -51,5 +53,11 @@ export namespace NSOutbound {
     ACTIVE = "ACTIVE",
     SHIPPED = "SHIPPED",
     CANCELLED = "CANCELLED",
+  }
+
+  /** Short-pick shortfall handling (M15). */
+  export enum EShortPickAction {
+    REALLOCATE = "REALLOCATE",
+    BACKORDER = "BACKORDER",
   }
 }

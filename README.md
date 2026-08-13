@@ -42,6 +42,11 @@ Default local DB from `.env.example`: `postgres://wms:wms@localhost:5432/wms_dev
 | Webhooks | Client webhook endpoints; delivery via BullMQ |
 | Observability | `/health/live`, `/health/ready`, `/metrics` |
 
+## Short-pick reallocate / backorder (M15)
+
+- Partial allocate → `PARTIALLY_ALLOCATED`; line `backorderQuantity`
+- Short-pick `onShort`: **REALLOCATE** (retry soft-reserve) or **BACKORDER**
+
 ## Pack-driven ship (M14)
 
 - Pack creates a **ship container** and stamps staging stock onto it

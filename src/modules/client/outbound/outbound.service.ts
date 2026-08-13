@@ -165,6 +165,7 @@ export class OutboundService {
             allocatedQuantity: 0,
             pickedQuantity: 0,
             shippedQuantity: 0,
+            backorderQuantity: 0,
           }),
         ),
       ),
@@ -173,11 +174,16 @@ export class OutboundService {
     return { ...outbound, items };
   }
 
-  /** Soft-reserve GOOD STORAGE stock (FIFO or FEFO). Optional short-allocate. */
+  /** Soft-reserve GOOD STORAGE stock (FIFO or FEFO). Optional short-allocate / re-allocate. */
   @Transactional()
   async allocate(id: string, dto: AllocateOutboundDto = {}) {
     const outbound = await this.findOutboundOrFail(id, { items: true });
-    if (outbound.status !== NSOutbound.EOutboundStatus.PENDING) {
+    const allocatable = [
+      NSOutbound.EOutboundStatus.PENDING,
+      NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED,
+      NSOutbound.EOutboundStatus.BACKORDER,
+    ];
+    if (!allocatable.includes(outbound.status)) {
       throw new BusinessException(
         `Cannot allocate in status ${outbound.status}`,
       );
@@ -185,11 +191,17 @@ export class OutboundService {
 
     const tenantId = clientSessionContext.tenantId;
     const strategy = dto.strategy ?? NSOutbound.EAllocationLogic.FIFO;
-    const allowPartial = dto.allowPartial === true;
+    const allowPartial =
+      dto.allowPartial === true ||
+      outbound.status === NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED ||
+      outbound.status === NSOutbound.EOutboundStatus.BACKORDER;
     let totalAllocated = 0;
 
     for (const item of outbound.items ?? []) {
-      let remaining = item.requestedQuantity - item.allocatedQuantity;
+      let remaining =
+        item.requestedQuantity -
+        item.allocatedQuantity -
+        (item.backorderQuantity ?? 0);
       if (remaining <= 0) continue;
 
       const candidates = await this.findAllocatableBalances(
@@ -235,7 +247,7 @@ export class OutboundService {
       throw new BusinessException("No stock available to allocate");
     }
 
-    outbound.status = NSOutbound.EOutboundStatus.ALLOCATED;
+    outbound.status = this.resolveAllocationStatus(outbound.items ?? []);
     await this.outboundRepo.save(outbound);
     return this.detail(id);
   }
@@ -243,9 +255,21 @@ export class OutboundService {
   @Transactional()
   async deallocate(id: string) {
     const outbound = await this.findOutboundOrFail(id, { items: true });
-    if (outbound.status !== NSOutbound.EOutboundStatus.ALLOCATED) {
+    if (
+      outbound.status !== NSOutbound.EOutboundStatus.ALLOCATED &&
+      outbound.status !== NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED
+    ) {
       throw new BusinessException(
         `Cannot deallocate in status ${outbound.status}`,
+      );
+    }
+
+    const hasPicked = (outbound.items ?? []).some(
+      (item) => item.pickedQuantity > 0,
+    );
+    if (hasPicked) {
+      throw new BusinessException(
+        "Cannot deallocate after pick has started; cancel remaining allocations via pick/backorder flow",
       );
     }
 
@@ -264,6 +288,7 @@ export class OutboundService {
 
     for (const item of outbound.items ?? []) {
       item.allocatedQuantity = 0;
+      item.backorderQuantity = 0;
       await this.outboundItemRepo.save(item);
     }
 
@@ -272,11 +297,14 @@ export class OutboundService {
     return this.detail(id);
   }
 
-  /** Move allocated stock STORAGE → STAGING; supports short-pick qty. */
+  /** Move allocated stock STORAGE → STAGING; short-pick may reallocate or backorder. */
   @Transactional()
   async pick(id: string, dto: ConfirmPickDto = {}) {
-    const outbound = await this.findOutboundOrFail(id);
-    if (outbound.status !== NSOutbound.EOutboundStatus.ALLOCATED) {
+    const outbound = await this.findOutboundOrFail(id, { items: true });
+    if (
+      outbound.status !== NSOutbound.EOutboundStatus.ALLOCATED &&
+      outbound.status !== NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED
+    ) {
       throw new BusinessException(`Cannot pick in status ${outbound.status}`);
     }
 
@@ -285,6 +313,9 @@ export class OutboundService {
         "quantity requires allocationId for short-pick",
       );
     }
+
+    const onShort =
+      dto.onShort ?? NSOutbound.EShortPickAction.REALLOCATE;
 
     const staging = await this.resolveStagingLocation(
       outbound.warehouseId,
@@ -304,16 +335,22 @@ export class OutboundService {
     }
 
     let anyShort = false;
+    let totalShortfall = 0;
 
     for (const allocation of allocations) {
+      const originalQty = allocation.quantity;
       const pickQty = dto.quantity ?? allocation.quantity;
       if (pickQty > allocation.quantity) {
         throw new BusinessException(
           `Pick qty ${pickQty} exceeds allocated ${allocation.quantity}`,
         );
       }
-      const isShort = pickQty < allocation.quantity;
-      if (isShort) anyShort = true;
+      const shortfall = originalQty - pickQty;
+      const isShort = shortfall > 0;
+      if (isShort) {
+        anyShort = true;
+        totalShortfall += shortfall;
+      }
 
       allocation.quantity = pickQty;
 
@@ -351,6 +388,16 @@ export class OutboundService {
       });
       if (item) {
         item.pickedQuantity += pickQty;
+        if (shortfall > 0) {
+          item.allocatedQuantity = Math.max(
+            0,
+            item.allocatedQuantity - shortfall,
+          );
+          if (onShort === NSOutbound.EShortPickAction.BACKORDER) {
+            item.backorderQuantity =
+              (item.backorderQuantity ?? 0) + shortfall;
+          }
+        }
         await this.outboundItemRepo.save(item);
       }
     }
@@ -363,32 +410,70 @@ export class OutboundService {
       },
     });
 
-    if (pending === 0) {
-      outbound.status = NSOutbound.EOutboundStatus.PICKED;
+    if (pending > 0) {
+      outbound.status = this.resolveAllocationStatus(
+        await this.reloadItems(outbound.id!),
+      );
       await this.outboundRepo.save(outbound);
-      await this.outboxService.enqueue({
-        eventName: "picking.completed",
-        idempotencyKey: `picking.completed:${outbound.id}`,
-        tenantId: outbound.tenantId,
-        payload: {
-          outboundId: outbound.id,
-          warehouseId: outbound.warehouseId,
-          tenantId: outbound.tenantId,
-          shortPicked: anyShort,
-        },
-      });
-      if (anyShort) {
+      return this.detail(id);
+    }
+
+    // No ALLOCATED lines left — resolve shortfall / complete pick
+    if (anyShort && onShort === NSOutbound.EShortPickAction.REALLOCATE) {
+      const reallocated = await this.tryReallocateShortfall(outbound.id!);
+      if (reallocated > 0) {
         await this.outboxService.enqueue({
           eventName: "picking.short_picked",
-          idempotencyKey: `picking.short_picked:${outbound.id}`,
+          idempotencyKey: `picking.short_picked:${outbound.id}:${Date.now()}`,
           tenantId: outbound.tenantId,
           payload: {
             outboundId: outbound.id,
             warehouseId: outbound.warehouseId,
             tenantId: outbound.tenantId,
+            action: NSOutbound.EShortPickAction.REALLOCATE,
+            shortfall: totalShortfall,
+            reallocated,
           },
         });
+        return this.detail(id);
       }
+      // No stock to reallocate → treat remaining gap as backorder on items
+      await this.markUnfilledAsBackorder(outbound.id!);
+    }
+
+    const items = await this.reloadItems(outbound.id!);
+    const hasBackorder = items.some((row) => (row.backorderQuantity ?? 0) > 0);
+
+    // Pick wave done for current allocations — pack may proceed on picked qty
+    outbound.status = NSOutbound.EOutboundStatus.PICKED;
+    await this.outboundRepo.save(outbound);
+
+    await this.outboxService.enqueue({
+      eventName: "picking.completed",
+      idempotencyKey: `picking.completed:${outbound.id}`,
+      tenantId: outbound.tenantId,
+      payload: {
+        outboundId: outbound.id,
+        warehouseId: outbound.warehouseId,
+        tenantId: outbound.tenantId,
+        shortPicked: anyShort,
+        backordered: hasBackorder,
+      },
+    });
+    if (anyShort) {
+      await this.outboxService.enqueue({
+        eventName: "picking.short_picked",
+        idempotencyKey: `picking.short_picked:${outbound.id}`,
+        tenantId: outbound.tenantId,
+        payload: {
+          outboundId: outbound.id,
+          warehouseId: outbound.warehouseId,
+          tenantId: outbound.tenantId,
+          action: onShort,
+          shortfall: totalShortfall,
+          reallocated: 0,
+        },
+      });
     }
 
     return this.detail(id);
@@ -648,14 +733,25 @@ export class OutboundService {
     const outbound = await this.findOutboundOrFail(id, { items: true });
     if (
       outbound.status !== NSOutbound.EOutboundStatus.PENDING &&
-      outbound.status !== NSOutbound.EOutboundStatus.ALLOCATED
+      outbound.status !== NSOutbound.EOutboundStatus.ALLOCATED &&
+      outbound.status !== NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED
     ) {
       throw new BusinessException(
         `Cannot cancel outbound in status ${outbound.status}`,
       );
     }
 
-    if (outbound.status === NSOutbound.EOutboundStatus.ALLOCATED) {
+    const hasPicked = (outbound.items ?? []).some(
+      (item) => item.pickedQuantity > 0,
+    );
+    if (hasPicked) {
+      throw new BusinessException("Cannot cancel after pick has started");
+    }
+
+    if (
+      outbound.status === NSOutbound.EOutboundStatus.ALLOCATED ||
+      outbound.status === NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED
+    ) {
       const allocations = await this.allocationRepo.find({
         where: {
           tenantId: clientSessionContext.tenantId,
@@ -669,6 +765,7 @@ export class OutboundService {
       }
       for (const item of outbound.items ?? []) {
         item.allocatedQuantity = 0;
+        item.backorderQuantity = 0;
         await this.outboundItemRepo.save(item);
       }
     }
@@ -718,6 +815,82 @@ export class OutboundService {
         throw new BusinessException(
           `Pack qty must equal picked qty for item ${item.id} (packed ${packed}, picked ${item.pickedQuantity})`,
         );
+      }
+    }
+  }
+
+  private resolveAllocationStatus(
+    items: Array<{
+      requestedQuantity: number;
+      allocatedQuantity: number;
+      backorderQuantity?: number;
+    }>,
+  ): NSOutbound.EOutboundStatus {
+    const open = items.some(
+      (item) =>
+        item.allocatedQuantity + (item.backorderQuantity ?? 0) <
+        item.requestedQuantity,
+    );
+    return open
+      ? NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED
+      : NSOutbound.EOutboundStatus.ALLOCATED;
+  }
+
+  private async reloadItems(outboundId: string) {
+    return this.outboundItemRepo.find({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        outboundId,
+      },
+    });
+  }
+
+  /** Attempt to soft-reserve shortfall after short-pick. Returns qty newly allocated. */
+  private async tryReallocateShortfall(outboundId: string): Promise<number> {
+    const outbound = await this.findOutboundOrFail(outboundId, { items: true });
+    outbound.status = NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED;
+    await this.outboundRepo.save(outbound);
+
+    const before = await this.allocationRepo.find({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        outboundId,
+        status: NSOutbound.EAllocationStatus.ALLOCATED,
+      },
+    });
+    const beforeQty = before.reduce((sum, row) => sum + row.quantity, 0);
+
+    try {
+      await this.allocate(outboundId, {
+        allowPartial: true,
+        strategy: NSOutbound.EAllocationLogic.FIFO,
+      });
+    } catch {
+      return 0;
+    }
+
+    const after = await this.allocationRepo.find({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        outboundId,
+        status: NSOutbound.EAllocationStatus.ALLOCATED,
+      },
+    });
+    const afterQty = after.reduce((sum, row) => sum + row.quantity, 0);
+    return Math.max(0, afterQty - beforeQty);
+  }
+
+  /** Record remaining requested − allocated − backorder gap as backorder. */
+  private async markUnfilledAsBackorder(outboundId: string) {
+    const items = await this.reloadItems(outboundId);
+    for (const item of items) {
+      const open =
+        item.requestedQuantity -
+        item.allocatedQuantity -
+        (item.backorderQuantity ?? 0);
+      if (open > 0) {
+        item.backorderQuantity = (item.backorderQuantity ?? 0) + open;
+        await this.outboundItemRepo.save(item);
       }
     }
   }

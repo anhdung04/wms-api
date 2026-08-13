@@ -1,5 +1,13 @@
 # Architecture Changelog
 
+## M15 — Partial status + short-pick REALLOCATE / BACKORDER (feat/short-pick-reallocate)
+
+- Statuses: `PARTIALLY_ALLOCATED`, `BACKORDER`; line field `backorderQuantity`
+- Allocate from `PENDING | PARTIALLY_ALLOCATED | BACKORDER`; remaining = requested − allocated − backorder
+- Partial allocate → `PARTIALLY_ALLOCATED` when lines not fully filled
+- Pick `onShort`: `REALLOCATE` (default) tries soft-reserve again; `BACKORDER` records shortfall
+- Failed reallocate → mark open gap as backorder; pick wave ends `PICKED` so pack can proceed on picked qty
+
 ## M14 — Pack-driven ship (feat/pack-driven-ship)
 
 - Ship container entity; pack creates ACTIVE container + stamps staging stock (`inventory.containerId`)

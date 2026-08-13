@@ -36,6 +36,13 @@ export class OutboundItemEntity extends PrimaryBaseEntity {
   @Column({ type: "int", default: 0 })
   shippedQuantity: number;
 
+  @ApiProperty({
+    example: 0,
+    description: "Qty accepted as unfilled after short-pick BACKORDER (M15)",
+  })
+  @Column({ type: "int", default: 0 })
+  backorderQuantity: number;
+
   @ManyToOne(() => OutboundEntity, (outbound) => outbound.items, {
     onDelete: "CASCADE",
   })

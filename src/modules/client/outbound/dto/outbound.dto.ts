@@ -119,6 +119,16 @@ export class ConfirmPickDto {
   quantity?: number;
 
   @ApiPropertyOptional({
+    enum: NSOutbound.EShortPickAction,
+    default: NSOutbound.EShortPickAction.REALLOCATE,
+    description:
+      "On short-pick: REALLOCATE tries to soft-reserve elsewhere; BACKORDER records unfilled qty",
+  })
+  @IsOptional()
+  @IsEnum(NSOutbound.EShortPickAction)
+  onShort?: NSOutbound.EShortPickAction;
+
+  @ApiPropertyOptional({
     description: "STAGING location; omit to use first STAGING in warehouse",
   })
   @IsOptional()
