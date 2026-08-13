@@ -157,7 +157,8 @@ export class PackOutboundDto {
 
   @ApiPropertyOptional({
     type: [PackOutboundItemDto],
-    description: "Omit to auto-build pack lines from PICKED allocations",
+    description:
+      "Omit to auto-build from PICKED allocations. Per-item totals must equal pickedQuantity; pack stamps staging stock onto a ship container",
   })
   @IsOptional()
   @IsArray()
@@ -177,4 +178,14 @@ export class ShipOutboundDto {
   @IsString()
   @MaxLength(100)
   trackingNumber?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      "Ship only these ACTIVE containers; omit to ship all containers for the outbound",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID("4", { each: true })
+  containerIds?: string[];
 }

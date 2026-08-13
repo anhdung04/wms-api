@@ -10,6 +10,8 @@ export namespace NSInventory {
     MOVEMENT = "MOVEMENT",
     HOLD = "HOLD",
     RELEASE = "RELEASE",
+    /** Staging stock stamped onto a ship container (M14). */
+    PACK = "PACK",
   }
 }
 

@@ -12,6 +12,7 @@ export namespace NSOutbound {
   export enum EAllocationStatus {
     ALLOCATED = "ALLOCATED",
     PICKED = "PICKED",
+    SHIPPED = "SHIPPED",
     RELEASED = "RELEASED",
   }
 
@@ -42,6 +43,13 @@ export namespace NSOutbound {
   export enum EHandoverStatus {
     IN_PROGRESS = "IN_PROGRESS",
     COMPLETED = "COMPLETED",
+    CANCELLED = "CANCELLED",
+  }
+
+  /** Ship unit created at pack (M14). */
+  export enum EContainerStatus {
+    ACTIVE = "ACTIVE",
+    SHIPPED = "SHIPPED",
     CANCELLED = "CANCELLED",
   }
 }

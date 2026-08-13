@@ -1,5 +1,12 @@
 # Architecture Changelog
 
+## M14 — Pack-driven ship (feat/pack-driven-ship)
+
+- Ship container entity; pack creates ACTIVE container + stamps staging stock (`inventory.containerId`)
+- Pack qty must equal picked; `InventoryService.assignToContainer`
+- Ship deducts **container inventory** (not raw pick allocations); optional `containerIds`
+- Allocation → `SHIPPED`; outbox `outbound.shipped` includes `containerIds`
+
 ## M13 — Outbound realism (feat/outbound-realism)
 
 - Allocate `strategy` FIFO|FEFO + optional `allowPartial` short-allocate

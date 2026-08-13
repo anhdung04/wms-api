@@ -80,3 +80,5 @@ export * from "./handover/handover-session.entity";
 export * from "./handover/handover-session.repo";
 export * from "./handover/handover-detail.entity";
 export * from "./handover/handover-detail.repo";
+export * from "./container/container.entity";
+export * from "./container/container.repo";

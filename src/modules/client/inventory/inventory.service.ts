@@ -30,6 +30,7 @@ type BalanceGrain = {
   locationId: string;
   warehouseId: string;
   lpnId?: string | null;
+  containerId?: string | null;
   inventoryStatus: NSInventory.EStatus;
   batchNumber?: string | null;
   expiryDate?: string | null;
@@ -104,6 +105,7 @@ export class InventoryService {
         locationId: location.id,
         warehouseId: location.warehouseId,
         lpnId: dto.lpnId ?? null,
+        containerId: null,
         inventoryStatus: dto.inventoryStatus ?? NSInventory.EStatus.GOOD,
         batchNumber: dto.batchNumber ?? null,
         expiryDate: dto.expiryDate ?? null,
@@ -163,6 +165,7 @@ export class InventoryService {
       locationId: toLocation.id,
       warehouseId: source.warehouseId,
       lpnId: source.lpnId ?? null,
+      containerId: source.containerId ?? null,
       inventoryStatus: source.inventoryStatus,
       batchNumber: source.batchNumber ?? null,
       expiryDate: source.expiryDate ?? null,
@@ -198,6 +201,80 @@ export class InventoryService {
       fromLocationId: source.locationId,
       toLocationId: toLocation.id,
       notes: dto.notes,
+    });
+
+    return { source, target };
+  }
+
+  /**
+   * Stamp staging stock onto a ship container (same location, new grain).
+   * Used by outbound pack — does not change location.
+   */
+  @Transactional()
+  async assignToContainer(dto: {
+    inventoryId: string;
+    containerId: string;
+    quantity: number;
+    notes?: string;
+  }) {
+    if (!Number.isInteger(dto.quantity) || dto.quantity < 1) {
+      throw new BusinessException("Quantity must be a positive integer");
+    }
+
+    const source = await this.detail(dto.inventoryId);
+    if (source.inventoryStatus !== NSInventory.EStatus.GOOD) {
+      throw new BusinessException("Only GOOD inventory can be packed");
+    }
+    if (source.containerId) {
+      throw new BusinessException("Inventory is already in a container");
+    }
+    if (dto.quantity > source.quantity) {
+      throw new BusinessException("Pack quantity exceeds available stock");
+    }
+
+    source.quantity -= dto.quantity;
+    await this.inventoryRepo.save(source);
+
+    const grain: BalanceGrain = {
+      productId: source.productId,
+      locationId: source.locationId,
+      warehouseId: source.warehouseId,
+      lpnId: source.lpnId ?? null,
+      containerId: dto.containerId,
+      inventoryStatus: source.inventoryStatus,
+      batchNumber: source.batchNumber ?? null,
+      expiryDate: source.expiryDate ?? null,
+    };
+
+    let target = await this.findBalance(grain);
+    if (!target) {
+      target = await this.createBalance(grain, dto.quantity);
+    } else {
+      target.quantity += dto.quantity;
+      target = await this.inventoryRepo.save(target);
+    }
+
+    await this.writeLedger({
+      warehouseId: source.warehouseId,
+      productId: source.productId,
+      inventoryId: source.id,
+      lpnId: source.lpnId,
+      transactionType: NSInventory.ETransactionType.PACK,
+      quantity: -dto.quantity,
+      fromLocationId: source.locationId,
+      toLocationId: source.locationId,
+      notes: dto.notes ?? null,
+    });
+    await this.writeLedger({
+      warehouseId: source.warehouseId,
+      productId: source.productId,
+      inventoryId: target.id,
+      lpnId: target.lpnId,
+      transactionType: NSInventory.ETransactionType.PACK,
+      quantity: dto.quantity,
+      fromLocationId: source.locationId,
+      toLocationId: source.locationId,
+      notes: dto.notes ?? null,
     });
 
     return { source, target };
@@ -270,6 +347,7 @@ export class InventoryService {
         batchNumber: grain.batchNumber ?? IsNull(),
         expiryDate: grain.expiryDate ?? IsNull(),
         lpnId: grain.lpnId ?? IsNull(),
+        containerId: grain.containerId ?? IsNull(),
       } as any,
     });
   }
@@ -286,6 +364,7 @@ export class InventoryService {
         productId: grain.productId,
         locationId: grain.locationId,
         lpnId: grain.lpnId ?? null,
+        containerId: grain.containerId ?? null,
         inventoryStatus: grain.inventoryStatus,
         batchNumber: grain.batchNumber ?? null,
         expiryDate: grain.expiryDate ?? null,

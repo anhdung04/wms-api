@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { InjectRepo } from "ape-nestjs-typeorm3-kit";
-import { In, MoreThan } from "typeorm";
+import { In, IsNull, MoreThan } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
 import {
@@ -12,6 +12,7 @@ import {
 } from "~/common/enums";
 import {
   CarrierRepo,
+  ContainerRepo,
   CustomerRepo,
   InventoryAllocationRepo,
   InventoryRepo,
@@ -56,6 +57,7 @@ export class OutboundService {
     @InjectRepo(PickTaskRepo) private readonly pickTaskRepo: PickTaskRepo,
     @InjectRepo(PackRepo) private readonly packRepo: PackRepo,
     @InjectRepo(PackItemRepo) private readonly packItemRepo: PackItemRepo,
+    @InjectRepo(ContainerRepo) private readonly containerRepo: ContainerRepo,
     @InjectRepo(ShipmentRepo) private readonly shipmentRepo: ShipmentRepo,
     @InjectRepo(CarrierRepo) private readonly carrierRepo: CarrierRepo,
     @InjectRepo(WarehouseRepo) private readonly warehouseRepo: WarehouseRepo,
@@ -392,6 +394,10 @@ export class OutboundService {
     return this.detail(id);
   }
 
+  /**
+   * Record pack contents + create ship container; stamp staging stock
+   * onto container grain (pack-driven ship source of truth).
+   */
   @Transactional()
   async pack(id: string, dto: PackOutboundDto = {}) {
     const outbound = await this.findOutboundOrFail(id, { items: true });
@@ -410,17 +416,21 @@ export class OutboundService {
       }),
     );
 
+    const pickedAllocations = await this.allocationRepo.find({
+      where: {
+        tenantId,
+        outboundId: outbound.id,
+        status: NSOutbound.EAllocationStatus.PICKED,
+      },
+    });
+    if (pickedAllocations.length === 0) {
+      throw new BusinessException("No PICKED allocations to pack");
+    }
+
     let lines = dto.items;
     if (!lines?.length) {
-      const picked = await this.allocationRepo.find({
-        where: {
-          tenantId,
-          outboundId: outbound.id,
-          status: NSOutbound.EAllocationStatus.PICKED,
-        },
-      });
       const byItem = new Map<string, number>();
-      for (const row of picked) {
+      for (const row of pickedAllocations) {
         byItem.set(
           row.outboundItemId,
           (byItem.get(row.outboundItemId) ?? 0) + row.quantity,
@@ -436,24 +446,29 @@ export class OutboundService {
       throw new BusinessException("No pack contents to record");
     }
 
+    this.assertPackLinesMatchPicked(outbound.items ?? [], lines);
+
+    const barcode = `CNT-${outbound.referenceNumber}-${Date.now().toString(36).toUpperCase()}`;
+    const container = await this.containerRepo.save(
+      this.containerRepo.create({
+        tenantId,
+        barcode,
+        warehouseId: outbound.warehouseId,
+        outboundId: outbound.id,
+        packId: pack.id,
+        status: NSOutbound.EContainerStatus.ACTIVE,
+      }),
+    );
+
     for (const line of lines) {
       const item = (outbound.items ?? []).find(
         (row) => row.id === line.outboundItemId,
-      );
-      if (!item) {
-        throw new BusinessException(
-          `Outbound item not found: ${line.outboundItemId}`,
-        );
-      }
-      if (line.quantity > item.pickedQuantity) {
-        throw new BusinessException(
-          `Pack qty ${line.quantity} exceeds picked ${item.pickedQuantity} for item ${item.id}`,
-        );
-      }
+      )!;
       await this.packItemRepo.save(
         this.packItemRepo.create({
           tenantId,
           packId: pack.id,
+          containerId: container.id,
           outboundItemId: item.id,
           productId: item.productId,
           quantity: line.quantity,
@@ -463,12 +478,23 @@ export class OutboundService {
       );
     }
 
+    for (const allocation of pickedAllocations) {
+      const { target } = await this.inventoryService.assignToContainer({
+        inventoryId: allocation.inventoryId,
+        containerId: container.id!,
+        quantity: allocation.quantity,
+        notes: `OUTBOUND_PACK:${outbound.id}`,
+      });
+      allocation.inventoryId = target.id!;
+      await this.allocationRepo.save(allocation);
+    }
+
     outbound.status = NSOutbound.EOutboundStatus.PACKED;
     await this.outboundRepo.save(outbound);
     return this.detail(id);
   }
 
-  /** Deduct staging stock; create shipment record; complete outbound. */
+  /** Deduct container-stamped staging stock; create shipment; complete outbound. */
   @Transactional()
   async ship(id: string, dto: ShipOutboundDto = {}) {
     const outbound = await this.findOutboundOrFail(id);
@@ -485,32 +511,76 @@ export class OutboundService {
       if (!carrier) throw new BusinessException("Carrier not found");
     }
 
-    const allocations = await this.allocationRepo.find({
+    const containerWhere: Record<string, unknown> = {
+      tenantId,
+      outboundId: outbound.id,
+      status: NSOutbound.EContainerStatus.ACTIVE,
+    };
+    if (dto.containerIds?.length) {
+      containerWhere.id = In(dto.containerIds);
+    }
+
+    const containers = await this.containerRepo.find({ where: containerWhere });
+    if (containers.length === 0) {
+      throw new BusinessException("No ACTIVE containers to ship");
+    }
+    if (dto.containerIds?.length && containers.length !== dto.containerIds.length) {
+      throw new BusinessException("One or more containers not found or not ACTIVE");
+    }
+
+    const containerIds = containers.map((row) => row.id!);
+    const balances = await this.inventoryRepo.find({
+      where: {
+        tenantId,
+        warehouseId: outbound.warehouseId,
+        containerId: In(containerIds),
+      },
+    });
+    if (balances.length === 0) {
+      throw new BusinessException("No container inventory to ship");
+    }
+
+    const balanceIds = new Set(balances.map((row) => row.id!));
+    const shipAllocations = await this.allocationRepo.find({
       where: {
         tenantId,
         outboundId: outbound.id,
         status: NSOutbound.EAllocationStatus.PICKED,
       },
     });
-    if (allocations.length === 0) {
-      throw new BusinessException("No picked allocations to ship");
+    const matching = shipAllocations.filter((row) =>
+      balanceIds.has(row.inventoryId),
+    );
+    if (matching.length === 0) {
+      throw new BusinessException("No picked allocations linked to containers");
     }
 
-    for (const allocation of allocations) {
+    for (const balance of balances) {
+      if (balance.quantity <= 0) continue;
       await this.inventoryService.adjust({
-        inventoryId: allocation.inventoryId,
-        delta: -allocation.quantity,
+        inventoryId: balance.id!,
+        delta: -balance.quantity,
         notes: `OUTBOUND_SHIP:${outbound.id}`,
       });
+    }
 
+    const shippedByItem = new Map<string, number>();
+    for (const allocation of matching) {
+      allocation.status = NSOutbound.EAllocationStatus.SHIPPED;
+      await this.allocationRepo.save(allocation);
+      shippedByItem.set(
+        allocation.outboundItemId,
+        (shippedByItem.get(allocation.outboundItemId) ?? 0) +
+          allocation.quantity,
+      );
+    }
+
+    for (const [outboundItemId, qty] of shippedByItem) {
       const item = await this.outboundItemRepo.findOne({
-        where: {
-          id: allocation.outboundItemId,
-          tenantId,
-        },
+        where: { id: outboundItemId, tenantId },
       });
       if (item) {
-        item.shippedQuantity += allocation.quantity;
+        item.shippedQuantity += qty;
         await this.outboundItemRepo.save(item);
       }
     }
@@ -527,13 +597,32 @@ export class OutboundService {
       }),
     );
 
-    outbound.status = NSOutbound.EOutboundStatus.SHIPPED;
-    outbound.shippedDate = new Date();
+    for (const container of containers) {
+      container.status = NSOutbound.EContainerStatus.SHIPPED;
+      container.shipmentId = shipment.id;
+      await this.containerRepo.save(container);
+    }
+
+    const remaining = await this.containerRepo.count({
+      where: {
+        tenantId,
+        outboundId: outbound.id,
+        status: NSOutbound.EContainerStatus.ACTIVE,
+      },
+    });
+
+    outbound.status =
+      remaining > 0
+        ? NSOutbound.EOutboundStatus.PACKED
+        : NSOutbound.EOutboundStatus.SHIPPED;
+    if (remaining === 0) {
+      outbound.shippedDate = new Date();
+    }
     await this.outboundRepo.save(outbound);
 
     await this.outboxService.enqueue({
       eventName: "outbound.shipped",
-      idempotencyKey: `outbound.shipped:${outbound.id}`,
+      idempotencyKey: `outbound.shipped:${outbound.id}:${shipment.id}`,
       tenantId: outbound.tenantId,
       payload: {
         outboundId: outbound.id,
@@ -542,11 +631,14 @@ export class OutboundService {
         tenantId: outbound.tenantId,
         carrierId: dto.carrierId ?? null,
         trackingNumber: dto.trackingNumber ?? null,
+        containerIds,
       },
     });
 
-    outbound.status = NSOutbound.EOutboundStatus.COMPLETED;
-    await this.outboundRepo.save(outbound);
+    if (remaining === 0) {
+      outbound.status = NSOutbound.EOutboundStatus.COMPLETED;
+      await this.outboundRepo.save(outbound);
+    }
 
     return this.detail(id);
   }
@@ -585,6 +677,51 @@ export class OutboundService {
     return this.outboundRepo.save(outbound);
   }
 
+  private assertPackLinesMatchPicked(
+    items: Array<{ id?: string; pickedQuantity: number }>,
+    lines: Array<{ outboundItemId: string; quantity: number }>,
+  ) {
+    const packedByItem = new Map<string, number>();
+    for (const line of lines) {
+      if (line.quantity < 1) {
+        throw new BusinessException("Pack line quantity must be >= 1");
+      }
+      packedByItem.set(
+        line.outboundItemId,
+        (packedByItem.get(line.outboundItemId) ?? 0) + line.quantity,
+      );
+    }
+
+    const itemIds = new Set(
+      items.map((row) => row.id).filter((id): id is string => !!id),
+    );
+    for (const outboundItemId of packedByItem.keys()) {
+      if (!itemIds.has(outboundItemId)) {
+        throw new BusinessException(
+          `Outbound item not found: ${outboundItemId}`,
+        );
+      }
+    }
+
+    for (const item of items) {
+      if (!item.id) continue;
+      const packed = packedByItem.get(item.id) ?? 0;
+      if (item.pickedQuantity <= 0) {
+        if (packed > 0) {
+          throw new BusinessException(
+            `Cannot pack item ${item.id}: nothing picked`,
+          );
+        }
+        continue;
+      }
+      if (packed !== item.pickedQuantity) {
+        throw new BusinessException(
+          `Pack qty must equal picked qty for item ${item.id} (packed ${packed}, picked ${item.pickedQuantity})`,
+        );
+      }
+    }
+  }
+
   private async findAllocatableBalances(
     warehouseId: string,
     productId: string,
@@ -612,6 +749,7 @@ export class OutboundService {
         inventoryStatus: NSInventory.EStatus.GOOD,
         locationId: In(locationIds),
         quantity: MoreThan(0),
+        containerId: IsNull(),
       } as any,
     });
 

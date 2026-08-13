@@ -42,6 +42,11 @@ Default local DB from `.env.example`: `postgres://wms:wms@localhost:5432/wms_dev
 | Webhooks | Client webhook endpoints; delivery via BullMQ |
 | Observability | `/health/live`, `/health/ready`, `/metrics` |
 
+## Pack-driven ship (M14)
+
+- Pack creates a **ship container** and stamps staging stock onto it
+- Ship deducts by **container inventory** (optional `containerIds` for partial)
+
 ## Outbound realism (M13)
 
 - Allocate **FIFO | FEFO**; optional **partial allocate** when stock short

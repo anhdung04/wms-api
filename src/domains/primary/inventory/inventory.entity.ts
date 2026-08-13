@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Column, Entity, Index, JoinColumn, ManyToOne } from "typeorm";
 import { NSInventory } from "~/common/enums";
 import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
+import { ContainerEntity } from "~/domains/primary/container/container.entity";
 import { LocationEntity } from "~/domains/primary/location/location.entity";
 import { LpnEntity } from "~/domains/primary/lpn/lpn.entity";
 import { ProductEntity } from "~/domains/primary/product/product.entity";
@@ -28,6 +29,13 @@ export class InventoryEntity extends PrimaryBaseEntity {
   @Column({ type: "uuid", nullable: true })
   @Index()
   lpnId?: string | null;
+
+  @ApiPropertyOptional({
+    description: "Ship container stamp on staging stock (M14)",
+  })
+  @Column({ type: "uuid", nullable: true })
+  @Index()
+  containerId?: string | null;
 
   @ApiProperty({ example: 10 })
   @Column({ type: "integer", default: 0 })
@@ -60,4 +68,8 @@ export class InventoryEntity extends PrimaryBaseEntity {
   @ManyToOne(() => LpnEntity, { nullable: true })
   @JoinColumn({ name: "lpnId" })
   lpn?: LpnEntity | null;
+
+  @ManyToOne(() => ContainerEntity, { nullable: true })
+  @JoinColumn({ name: "containerId" })
+  container?: ContainerEntity | null;
 }

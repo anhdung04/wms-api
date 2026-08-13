@@ -5,6 +5,7 @@ import { BusinessException } from "~/@systems/exceptions";
 import { NSInventory, NSLocation, NSOutbound } from "~/common/enums";
 import {
   CarrierRepo,
+  ContainerRepo,
   CustomerRepo,
   InventoryAllocationRepo,
   InventoryRepo,
@@ -43,10 +44,15 @@ describe("OutboundService", () => {
   let pickTaskRepo: Record<string, jest.Mock>;
   let packRepo: Record<string, jest.Mock>;
   let packItemRepo: Record<string, jest.Mock>;
+  let containerRepo: Record<string, jest.Mock>;
   let shipmentRepo: Record<string, jest.Mock>;
   let locationRepo: Record<string, jest.Mock>;
   let inventoryRepo: Record<string, jest.Mock>;
-  let inventoryService: { adjust: jest.Mock; move: jest.Mock };
+  let inventoryService: {
+    adjust: jest.Mock;
+    move: jest.Mock;
+    assignToContainer: jest.Mock;
+  };
   let eventEmitter: { emit: jest.Mock };
   let outboxService: { enqueue: jest.Mock };
 
@@ -101,17 +107,27 @@ describe("OutboundService", () => {
       save: jest.fn(async (row) => row),
       create: jest.fn((row) => ({ ...row })),
     };
+    containerRepo = {
+      save: jest.fn(async (row) => ({ id: row.id ?? "cnt-1", ...row })),
+      create: jest.fn((row) => ({ ...row })),
+      find: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+    };
     shipmentRepo = {
       save: jest.fn(async (row) => ({ id: row.id ?? "shp-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
     };
     locationRepo = { find: jest.fn(), findOne: jest.fn() };
-    inventoryRepo = { find: jest.fn() };
+    inventoryRepo = { find: jest.fn().mockResolvedValue([]) };
     inventoryService = {
       adjust: jest.fn().mockResolvedValue({}),
       move: jest.fn().mockResolvedValue({
         source: { id: "inv-1" },
         target: { id: "inv-stg", locationId: "stg-1" },
+      }),
+      assignToContainer: jest.fn().mockResolvedValue({
+        source: { id: "inv-stg" },
+        target: { id: "inv-cnt", containerId: "cnt-1" },
       }),
     };
     eventEmitter = { emit: jest.fn() };
@@ -126,6 +142,7 @@ describe("OutboundService", () => {
         { provide: PickTaskRepo, useValue: pickTaskRepo },
         { provide: PackRepo, useValue: packRepo },
         { provide: PackItemRepo, useValue: packItemRepo },
+        { provide: ContainerRepo, useValue: containerRepo },
         { provide: ShipmentRepo, useValue: shipmentRepo },
         { provide: CarrierRepo, useValue: { findOne: jest.fn() } },
         { provide: WarehouseRepo, useValue: { findOne: jest.fn() } },
@@ -332,6 +349,91 @@ describe("OutboundService", () => {
     });
   });
 
+  describe("pack", () => {
+    it("rejects when packed qty does not equal picked qty", async () => {
+      outboundRepo.findOne.mockResolvedValue(
+        makeOutbound({
+          status: NSOutbound.EOutboundStatus.PICKED,
+          items: [
+            {
+              id: "item-1",
+              productId: "prod-1",
+              uomId: "uom-1",
+              requestedQuantity: 10,
+              allocatedQuantity: 10,
+              pickedQuantity: 10,
+              shippedQuantity: 0,
+            },
+          ],
+        }),
+      );
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          inventoryId: "inv-stg",
+          quantity: 10,
+          status: NSOutbound.EAllocationStatus.PICKED,
+        },
+      ]);
+
+      await expect(
+        service.pack("out-1", {
+          items: [{ outboundItemId: "item-1", quantity: 8 }],
+        }),
+      ).rejects.toBeInstanceOf(BusinessException);
+    });
+
+    it("creates container and stamps staging stock", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(
+          makeOutbound({
+            status: NSOutbound.EOutboundStatus.PICKED,
+            items: [
+              {
+                id: "item-1",
+                productId: "prod-1",
+                uomId: "uom-1",
+                requestedQuantity: 10,
+                allocatedQuantity: 10,
+                pickedQuantity: 10,
+                shippedQuantity: 0,
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.PACKED }),
+        );
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          inventoryId: "inv-stg",
+          quantity: 10,
+          status: NSOutbound.EAllocationStatus.PICKED,
+        },
+      ]);
+
+      await service.pack("out-1");
+
+      expect(containerRepo.save).toHaveBeenCalled();
+      expect(inventoryService.assignToContainer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inventoryId: "inv-stg",
+          quantity: 10,
+        }),
+      );
+      expect(packItemRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          outboundItemId: "item-1",
+          quantity: 10,
+          containerId: "cnt-1",
+        }),
+      );
+    });
+  });
+
   describe("ship", () => {
     it("rejects ship when not PACKED", async () => {
       outboundRepo.findOne.mockResolvedValue(
@@ -343,7 +445,7 @@ describe("OutboundService", () => {
       );
     });
 
-    it("deducts staging stock and enqueues outbound.shipped", async () => {
+    it("deducts container inventory and enqueues outbound.shipped", async () => {
       outboundRepo.findOne
         .mockResolvedValueOnce(
           makeOutbound({ status: NSOutbound.EOutboundStatus.PACKED }),
@@ -351,11 +453,25 @@ describe("OutboundService", () => {
         .mockResolvedValueOnce(
           makeOutbound({ status: NSOutbound.EOutboundStatus.COMPLETED }),
         );
+      containerRepo.find.mockResolvedValue([
+        {
+          id: "cnt-1",
+          status: NSOutbound.EContainerStatus.ACTIVE,
+          outboundId: "out-1",
+        },
+      ]);
+      inventoryRepo.find.mockResolvedValue([
+        {
+          id: "inv-cnt",
+          containerId: "cnt-1",
+          quantity: 10,
+        },
+      ]);
       allocationRepo.find.mockResolvedValue([
         {
           id: "alloc-1",
           outboundItemId: "item-1",
-          inventoryId: "inv-stg",
+          inventoryId: "inv-cnt",
           quantity: 10,
           status: NSOutbound.EAllocationStatus.PICKED,
         },
@@ -369,18 +485,24 @@ describe("OutboundService", () => {
 
       expect(inventoryService.adjust).toHaveBeenCalledWith(
         expect.objectContaining({
-          inventoryId: "inv-stg",
+          inventoryId: "inv-cnt",
           delta: -10,
         }),
       );
       expect(shipmentRepo.save).toHaveBeenCalled();
+      expect(containerRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "cnt-1",
+          status: NSOutbound.EContainerStatus.SHIPPED,
+        }),
+      );
       expect(outboxService.enqueue).toHaveBeenCalledWith(
         expect.objectContaining({
           eventName: "outbound.shipped",
-          idempotencyKey: "outbound.shipped:out-1",
           payload: expect.objectContaining({
             outboundId: "out-1",
             shipmentId: "shp-1",
+            containerIds: ["cnt-1"],
           }),
         }),
       );

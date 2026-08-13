@@ -3,6 +3,7 @@ import { Column, Entity, Index, JoinColumn, ManyToOne } from "typeorm";
 import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
 import { PackEntity } from "./pack.entity";
 import { OutboundItemEntity } from "~/domains/primary/outbound/outbound-item.entity";
+import { ContainerEntity } from "~/domains/primary/container/container.entity";
 
 @Entity("pack_items")
 export class PackItemEntity extends PrimaryBaseEntity {
@@ -15,6 +16,11 @@ export class PackItemEntity extends PrimaryBaseEntity {
   @Column({ type: "uuid" })
   @Index()
   outboundItemId: string;
+
+  @ApiPropertyOptional({ description: "Ship container holding this line (M14)" })
+  @Column({ type: "uuid", nullable: true })
+  @Index()
+  containerId?: string | null;
 
   @ApiProperty()
   @Column({ type: "uuid" })
@@ -39,4 +45,8 @@ export class PackItemEntity extends PrimaryBaseEntity {
   @ManyToOne(() => OutboundItemEntity, { onDelete: "CASCADE" })
   @JoinColumn({ name: "outboundItemId" })
   outboundItem: OutboundItemEntity;
+
+  @ManyToOne(() => ContainerEntity, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "containerId" })
+  container?: ContainerEntity | null;
 }
