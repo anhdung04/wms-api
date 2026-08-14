@@ -29,3 +29,17 @@ export class AddHandoverDetailDto {
   @MaxLength(100)
   awbNumber?: string;
 }
+
+/** Scan ship-container barcode → ship if ACTIVE, then attach to session (M17). */
+export class ScanHandoverContainerDto {
+  @ApiProperty({ example: "CNT-SO1-ABC", description: "Container barcode" })
+  @IsString()
+  @MaxLength(50)
+  barcode: string;
+
+  @ApiPropertyOptional({ example: "AWB-001" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  awbNumber?: string;
+}

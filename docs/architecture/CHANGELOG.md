@@ -1,5 +1,12 @@
 # Architecture Changelog
 
+## M17 — Handover scan → ship (feat/handover-scan-ship)
+
+- `POST /handover/sessions/:id/scan` with container **barcode**
+- ACTIVE container → pack-driven `OutboundService.ship({ containerIds })` then attach detail
+- Already SHIPPED container → attach existing shipment (no re-ship)
+- Detail stores optional `containerId`; outbox `handover.container_scanned`
+
 ## M16 — Wave + pick-task assign (feat/wave-pick-assign)
 
 - `Wave` groups ALLOCATED / PARTIALLY_ALLOCATED outbounds

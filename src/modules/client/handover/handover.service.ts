@@ -5,6 +5,7 @@ import { BusinessException } from "~/@systems/exceptions";
 import { NSOutbound } from "~/common/enums";
 import {
   CarrierRepo,
+  ContainerRepo,
   HandoverDetailRepo,
   HandoverSessionRepo,
   ShipmentRepo,
@@ -12,12 +13,12 @@ import {
 } from "~/domains/primary";
 import { OutboxService } from "~/modules/outbox/outbox.service";
 import { clientSessionContext } from "../client-session.context";
-import {
-  assertWarehouseAccess,
-} from "../@utils/warehouse-scope.util";
+import { assertWarehouseAccess } from "../@utils/warehouse-scope.util";
+import { OutboundService } from "../outbound/outbound.service";
 import {
   AddHandoverDetailDto,
   CreateHandoverSessionDto,
+  ScanHandoverContainerDto,
 } from "./dto";
 
 @Injectable()
@@ -28,8 +29,10 @@ export class HandoverService {
     @InjectRepo(HandoverDetailRepo)
     private readonly detailRepo: HandoverDetailRepo,
     @InjectRepo(ShipmentRepo) private readonly shipmentRepo: ShipmentRepo,
+    @InjectRepo(ContainerRepo) private readonly containerRepo: ContainerRepo,
     @InjectRepo(WarehouseRepo) private readonly warehouseRepo: WarehouseRepo,
     @InjectRepo(CarrierRepo) private readonly carrierRepo: CarrierRepo,
+    private readonly outboundService: OutboundService,
     private readonly outboxService: OutboxService,
   ) {}
 
@@ -44,7 +47,7 @@ export class HandoverService {
 
     const details = await this.detailRepo.find({
       where: { tenantId, sessionId: session.id },
-      relations: { shipment: true, outbound: true },
+      relations: { shipment: true, outbound: true, container: true },
       order: { createdDate: "ASC" },
     });
     return { ...session, details };
@@ -81,11 +84,7 @@ export class HandoverService {
   @Transactional()
   async addDetail(sessionId: string, dto: AddHandoverDetailDto) {
     const tenantId = clientSessionContext.tenantId;
-    const session = await this.sessionRepo.findOne({
-      where: { id: sessionId, tenantId },
-    });
-    if (!session) throw new BusinessException("Handover session not found");
-    assertWarehouseAccess(session.warehouseId);
+    const session = await this.findSessionOrFail(sessionId);
     if (session.status !== NSOutbound.EHandoverStatus.IN_PROGRESS) {
       throw new BusinessException(
         `Cannot add detail in status ${session.status}`,
@@ -120,14 +119,110 @@ export class HandoverService {
     return this.detail(sessionId);
   }
 
+  /**
+   * Dock scan: ACTIVE container → ship via pack-driven path, then attach;
+   * already SHIPPED container → attach existing shipment.
+   */
+  @Transactional()
+  async scanContainer(sessionId: string, dto: ScanHandoverContainerDto) {
+    const tenantId = clientSessionContext.tenantId;
+    const session = await this.findSessionOrFail(sessionId);
+    if (session.status !== NSOutbound.EHandoverStatus.IN_PROGRESS) {
+      throw new BusinessException(
+        `Cannot scan in handover status ${session.status}`,
+      );
+    }
+
+    const barcode = dto.barcode.trim();
+    if (!barcode) throw new BusinessException("Barcode is required");
+
+    let container = await this.containerRepo.findOne({
+      where: { tenantId, barcode },
+    });
+    if (!container) throw new BusinessException("Container not found");
+    if (container.warehouseId !== session.warehouseId) {
+      throw new BusinessException("Container warehouse mismatch");
+    }
+
+    const alreadyScanned = await this.detailRepo.findOne({
+      where: { tenantId, sessionId, containerId: container.id },
+    });
+    if (alreadyScanned) {
+      throw new BusinessException("Container already scanned on this session");
+    }
+
+    let shippedNow = false;
+    if (container.status === NSOutbound.EContainerStatus.ACTIVE) {
+      await this.outboundService.ship(container.outboundId, {
+        containerIds: [container.id!],
+        carrierId: session.carrierId ?? undefined,
+        trackingNumber: dto.awbNumber,
+      });
+      shippedNow = true;
+      container = await this.containerRepo.findOne({
+        where: { id: container.id, tenantId },
+      });
+      if (!container) throw new BusinessException("Container not found after ship");
+    }
+
+    if (container.status !== NSOutbound.EContainerStatus.SHIPPED) {
+      throw new BusinessException(
+        `Cannot handover container in status ${container.status}`,
+      );
+    }
+    if (!container.shipmentId) {
+      throw new BusinessException("Shipped container has no shipment");
+    }
+
+    const shipmentOnSession = await this.detailRepo.findOne({
+      where: {
+        tenantId,
+        sessionId,
+        shipmentId: container.shipmentId,
+      },
+    });
+    if (shipmentOnSession && !shipmentOnSession.containerId) {
+      shipmentOnSession.containerId = container.id;
+      if (dto.awbNumber) shipmentOnSession.awbNumber = dto.awbNumber;
+      await this.detailRepo.save(shipmentOnSession);
+    } else if (!shipmentOnSession) {
+      await this.detailRepo.save(
+        this.detailRepo.create({
+          tenantId,
+          sessionId,
+          shipmentId: container.shipmentId,
+          outboundId: container.outboundId,
+          containerId: container.id,
+          awbNumber: dto.awbNumber ?? null,
+        }),
+      );
+    } else {
+      throw new BusinessException("Shipment already on this handover session");
+    }
+
+    await this.outboxService.enqueue({
+      eventName: "handover.container_scanned",
+      idempotencyKey: `handover.container_scanned:${session.id}:${container.id}`,
+      tenantId,
+      payload: {
+        sessionId: session.id,
+        warehouseId: session.warehouseId,
+        tenantId,
+        containerId: container.id,
+        barcode: container.barcode,
+        outboundId: container.outboundId,
+        shipmentId: container.shipmentId,
+        shippedNow,
+      },
+    });
+
+    return this.detail(sessionId);
+  }
+
   @Transactional()
   async complete(sessionId: string) {
     const tenantId = clientSessionContext.tenantId;
-    const session = await this.sessionRepo.findOne({
-      where: { id: sessionId, tenantId },
-    });
-    if (!session) throw new BusinessException("Handover session not found");
-    assertWarehouseAccess(session.warehouseId);
+    const session = await this.findSessionOrFail(sessionId);
     if (session.status !== NSOutbound.EHandoverStatus.IN_PROGRESS) {
       throw new BusinessException(
         `Cannot complete handover in status ${session.status}`,
@@ -159,5 +254,15 @@ export class HandoverService {
     });
 
     return this.detail(sessionId);
+  }
+
+  private async findSessionOrFail(id: string) {
+    const tenantId = clientSessionContext.tenantId;
+    const session = await this.sessionRepo.findOne({
+      where: { id, tenantId },
+    });
+    if (!session) throw new BusinessException("Handover session not found");
+    assertWarehouseAccess(session.warehouseId);
+    return session;
   }
 }

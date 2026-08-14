@@ -36,12 +36,17 @@ Default local DB from `.env.example`: `postgres://wms:wms@localhost:5432/wms_dev
 | Numbering configs | `/api/client/numbering-configs` |
 | Outbound allocate→ship | `/api/client/outbound/*` |
 | Wave / pick assign | `/api/client/wave/*` |
-| Handover to carrier | `/api/client/handover/sessions/*` |
+| Handover to carrier | `/api/client/handover/sessions/*` (incl. `/scan`) |
 | Billing contract + invoice | `/api/client/billing/*` |
 | Dashboard / reports | `/api/client/dashboard/*`, reporting routes |
 | Partner API key | `X-Api-Key` on `/api/v1/*` |
 | Webhooks | Client webhook endpoints; delivery via BullMQ |
 | Observability | `/health/live`, `/health/ready`, `/metrics` |
+
+## Handover scan → ship (M17)
+
+- Scan container barcode on handover session → ship ACTIVE pack container, then attach
+- Routes: `POST /api/client/handover/sessions/:id/scan`
 
 ## Wave + pick assign (M16)
 

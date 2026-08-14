@@ -3,7 +3,11 @@ import { ApiBearerAuth } from "@nestjs/swagger";
 import { DefController, DefGet, DefPost } from "ape-nestjs-typeorm3-kit";
 import { PERMISSION_CODES } from "~/common/enums/permission.config";
 import { PermissionGuard, RequirePermissions } from "../@guards";
-import { AddHandoverDetailDto, CreateHandoverSessionDto } from "./dto";
+import {
+  AddHandoverDetailDto,
+  CreateHandoverSessionDto,
+  ScanHandoverContainerDto,
+} from "./dto";
 import { HandoverService } from "./handover.service";
 
 @ApiBearerAuth("bearer")
@@ -22,6 +26,15 @@ export class HandoverController {
   @RequirePermissions([PERMISSION_CODES.OUTBOUND.HANDOVER])
   addDetail(@Param("id") id: string, @Body() dto: AddHandoverDetailDto) {
     return this.handoverService.addDetail(id, dto);
+  }
+
+  @DefPost("sessions/:id/scan")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.HANDOVER])
+  scanContainer(
+    @Param("id") id: string,
+    @Body() dto: ScanHandoverContainerDto,
+  ) {
+    return this.handoverService.scanContainer(id, dto);
   }
 
   @DefPost("sessions/:id/complete")

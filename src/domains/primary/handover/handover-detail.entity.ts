@@ -4,6 +4,7 @@ import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
 import { HandoverSessionEntity } from "./handover-session.entity";
 import { ShipmentEntity } from "~/domains/primary/shipment/shipment.entity";
 import { OutboundEntity } from "~/domains/primary/outbound/outbound.entity";
+import { ContainerEntity } from "~/domains/primary/container/container.entity";
 
 @Entity("handover_details")
 export class HandoverDetailEntity extends PrimaryBaseEntity {
@@ -22,6 +23,11 @@ export class HandoverDetailEntity extends PrimaryBaseEntity {
   @Index()
   outboundId: string;
 
+  @ApiPropertyOptional({ description: "Scanned ship container (M17)" })
+  @Column({ type: "uuid", nullable: true })
+  @Index()
+  containerId?: string | null;
+
   @ApiPropertyOptional({ example: "AWB-001" })
   @Column({ type: "varchar", length: 100, nullable: true })
   awbNumber?: string | null;
@@ -37,4 +43,8 @@ export class HandoverDetailEntity extends PrimaryBaseEntity {
   @ManyToOne(() => OutboundEntity)
   @JoinColumn({ name: "outboundId" })
   outbound: OutboundEntity;
+
+  @ManyToOne(() => ContainerEntity, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "containerId" })
+  container?: ContainerEntity | null;
 }
