@@ -1,8 +1,9 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -11,6 +12,7 @@ import {
   IsUUID,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 import { PageRequest } from "~/@systems/utils/page.utils";
@@ -157,4 +159,52 @@ export class SuggestPutawayDto {
   @ApiProperty({ description: "LPN awaiting putaway" })
   @IsUUID("4")
   lpnId: string;
+}
+
+export class UpdateInboundItemDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID("4")
+  id?: string;
+
+  @ApiPropertyOptional({ description: "Soft-delete an existing line (PLANNED only)" })
+  @IsOptional()
+  @IsBoolean()
+  isDeleted?: boolean;
+
+  @ApiPropertyOptional()
+  @ValidateIf((item: UpdateInboundItemDto) => !item.isDeleted)
+  @IsUUID("4")
+  productId?: string;
+
+  @ApiPropertyOptional()
+  @ValidateIf((item: UpdateInboundItemDto) => !item.isDeleted)
+  @IsUUID("4")
+  uomId?: string;
+
+  @ApiPropertyOptional({ example: 100 })
+  @ValidateIf((item: UpdateInboundItemDto) => !item.isDeleted)
+  @IsInt()
+  @Min(1)
+  plannedQuantity?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  batchNumber?: string;
+
+  @ApiPropertyOptional({ example: "2027-01-31" })
+  @IsOptional()
+  @IsDateString()
+  expiryDate?: string;
+}
+
+export class UpdateInboundDto extends PartialType(OmitType(CreateInboundDto, ["items"] as const)) {
+  @ApiProperty({ type: [UpdateInboundItemDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => UpdateInboundItemDto)
+  items: UpdateInboundItemDto[];
 }

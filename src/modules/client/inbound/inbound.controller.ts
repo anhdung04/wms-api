@@ -1,6 +1,6 @@
 import { Body, Param, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth } from "@nestjs/swagger";
-import { DefController, DefGet, DefPost } from "ape-nestjs-typeorm3-kit";
+import { DefController, DefGet, DefPatch, DefPost } from "ape-nestjs-typeorm3-kit";
 import { PERMISSION_CODES } from "~/common/enums/permission.config";
 import { PermissionGuard, RequirePermissions } from "../@guards";
 import {
@@ -10,6 +10,7 @@ import {
   QcInboundDto,
   ReceiveInboundLineDto,
   SuggestPutawayDto,
+  UpdateInboundDto,
 } from "./dto";
 import { InboundService } from "./inbound.service";
 
@@ -29,6 +30,12 @@ export class InboundController {
   @RequirePermissions([PERMISSION_CODES.INBOUND.CREATE])
   create(@Body() dto: CreateInboundDto) {
     return this.inboundService.create(dto);
+  }
+
+  @DefPatch(":id")
+  @RequirePermissions([PERMISSION_CODES.INBOUND.CREATE])
+  update(@Param("id") id: string, @Body() dto: UpdateInboundDto) {
+    return this.inboundService.update(id, dto);
   }
 
   @DefPost(":id/start-receiving")

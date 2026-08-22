@@ -38,6 +38,7 @@ import {
   ListInboundDto,
   QcInboundDto,
   ReceiveInboundLineDto,
+  UpdateInboundDto,
 } from "./dto";
 
 @Injectable()
@@ -161,6 +162,125 @@ export class InboundService {
     );
 
     return { ...inbound, items };
+  }
+
+  @Transactional()
+  async update(id: string, dto: UpdateInboundDto) {
+    const tenantId = clientSessionContext.tenantId;
+    const inbound = await this.findInboundOrFail(id, { items: true });
+    if (inbound.status !== NSInbound.EInboundStatus.PLANNED) {
+      throw new BusinessException(
+        "Only PLANNED inbound can be updated",
+      );
+    }
+
+    const warehouseId = dto.warehouseId ?? inbound.warehouseId;
+    assertWarehouseAccess(warehouseId);
+
+    if (dto.warehouseId && dto.warehouseId !== inbound.warehouseId) {
+      const warehouse = await this.warehouseRepo.findOne({
+        where: { id: dto.warehouseId, tenantId },
+      });
+      if (!warehouse) throw new BusinessException("Warehouse not found");
+    }
+
+    if (dto.supplierId) {
+      const supplier = await this.supplierRepo.findOne({
+        where: { id: dto.supplierId, tenantId },
+      });
+      if (!supplier) throw new BusinessException("Supplier not found");
+    }
+
+    const referenceNumber =
+      dto.referenceNumber?.trim() ?? inbound.referenceNumber;
+    if (referenceNumber !== inbound.referenceNumber) {
+      const existing = await this.inboundRepo.findOne({
+        where: {
+          tenantId,
+          warehouseId,
+          referenceNumber,
+        },
+      });
+      if (existing && existing.id !== id) {
+        throw new BusinessException(
+          "Reference number already exists in this warehouse",
+        );
+      }
+    }
+
+    inbound.referenceNumber = referenceNumber;
+    if (dto.warehouseId !== undefined) inbound.warehouseId = dto.warehouseId;
+    if (dto.supplierId !== undefined) {
+      inbound.supplierId = dto.supplierId ?? null;
+    }
+    if (dto.plannedArrivalDate !== undefined) {
+      inbound.plannedArrivalDate = dto.plannedArrivalDate ?? null;
+    }
+    if (dto.note !== undefined) inbound.note = dto.note ?? null;
+    await this.inboundRepo.save(inbound);
+
+    for (const item of dto.items) {
+      if (item.isDeleted) {
+        if (!item.id) continue;
+        const existing = inbound.items?.find((row) => row.id === item.id);
+        if (!existing) throw new BusinessException("Inbound item not found");
+        if (existing.receivedQuantity > 0) {
+          throw new BusinessException(
+            "Cannot delete line that has been received",
+          );
+        }
+        await this.inboundItemRepo.delete({ id: item.id, tenantId });
+        continue;
+      }
+
+      if (
+        !item.productId ||
+        !item.uomId ||
+        item.plannedQuantity === undefined
+      ) {
+        throw new BusinessException("Inbound item fields are required");
+      }
+
+      const product = await this.productRepo.findOne({
+        where: { id: item.productId, tenantId },
+      });
+      if (!product) throw new BusinessException("Product not found");
+      const uom = await this.uomRepo.findOne({
+        where: { id: item.uomId, tenantId },
+      });
+      if (!uom) throw new BusinessException("UOM not found");
+
+      if (item.id) {
+        const existing = inbound.items?.find((row) => row.id === item.id);
+        if (!existing) throw new BusinessException("Inbound item not found");
+        if (existing.receivedQuantity > 0) {
+          throw new BusinessException(
+            "Cannot update line that has been received",
+          );
+        }
+        existing.productId = item.productId;
+        existing.uomId = item.uomId;
+        existing.plannedQuantity = item.plannedQuantity;
+        existing.batchNumber = item.batchNumber ?? null;
+        existing.expiryDate = item.expiryDate ?? null;
+        await this.inboundItemRepo.save(existing);
+      } else {
+        await this.inboundItemRepo.save(
+          this.inboundItemRepo.create({
+            tenantId,
+            inboundId: inbound.id,
+            productId: item.productId,
+            uomId: item.uomId,
+            plannedQuantity: item.plannedQuantity,
+            receivedQuantity: 0,
+            batchNumber: item.batchNumber ?? null,
+            expiryDate: item.expiryDate ?? null,
+          }),
+        );
+      }
+    }
+
+    return this.detail(id);
   }
 
   @Transactional()
