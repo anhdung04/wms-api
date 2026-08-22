@@ -15,7 +15,7 @@ const services = lazyLoadClasses(__dirname, [".service"]);
 
 @ChildModule({
   prefix: REFIX_MODULE.client,
-  imports: [PrimaryRepoModule, ClientAuthModule, QueueModule],
+  imports: [PrimaryRepoModule, ClientAuthModule, QueueModule.forRoot()],
   providers: [...services, ClientMiddleware],
   controllers: [...controllers],
 })

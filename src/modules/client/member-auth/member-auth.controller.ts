@@ -1,5 +1,5 @@
 import { Body, Req, UseGuards } from "@nestjs/common";
-import { DefController, DefPost } from "ape-nestjs-typeorm3-kit";
+import { DefController, DefGet, DefPost } from "ape-nestjs-typeorm3-kit";
 import { ApiBearerAuth, ApiOperation } from "@nestjs/swagger";
 import { ClientAuthGuard } from "../@guards";
 import { MemberEntity } from "~/domains/primary";
@@ -24,6 +24,14 @@ export class MemberAuthController {
   @ApiOperation({ summary: "Refresh access token using a refresh token" })
   async refresh(@Body() body: RefreshTokenReq) {
     return this.memberAuthService.refreshAccessToken(body.refreshToken);
+  }
+
+  @DefGet("me")
+  @UseGuards(ClientAuthGuard)
+  @ApiBearerAuth("bearer")
+  @ApiOperation({ summary: "Current member session (roles + warehouse scope)" })
+  async me(@Req() req: { user: MemberEntity }) {
+    return this.memberAuthService.me(req.user.id!);
   }
 
   @DefPost("logout")
