@@ -1,4 +1,5 @@
-import { ValidateNested, isDefined, IsDefined } from 'class-validator';
+import { ValidateNested, isDefined, IsDefined, IsInt, IsOptional, Min } from 'class-validator';
+import { Type as TransformType } from 'class-transformer';
 import { ApiExtraModels, ApiOkResponse, ApiProperty, getSchemaPath } from '@nestjs/swagger';
 import { applyDecorators, Type } from '@nestjs/common';
 type TOperatorString = '=' | 'LIKE' | 'NOT LIKE';
@@ -51,10 +52,19 @@ export class PageRequest {
   @ApiProperty({
     example: 10,
   })
+  @TransformType(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
   pageSize: number = 10;
+
   @ApiProperty({
     example: 1,
   })
+  @TransformType(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
   pageIndex: number = 1;
 }
 

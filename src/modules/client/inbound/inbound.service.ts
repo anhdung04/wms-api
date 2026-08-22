@@ -81,7 +81,20 @@ export class InboundService {
       supplier: true,
       warehouse: true,
     });
-    return inbound;
+    const putawayTasks = await this.putawayTaskRepo.find({
+      where: {
+        inboundId: id,
+        tenantId: clientSessionContext.tenantId,
+      },
+      relations: {
+        lpn: true,
+        fromLocation: true,
+        toLocation: true,
+        inboundItem: { product: true },
+      },
+      order: { createdDate: "ASC" },
+    });
+    return { ...inbound, putawayTasks };
   }
 
   @Transactional()
