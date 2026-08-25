@@ -335,13 +335,18 @@ export class OutboundService {
     };
     if (dto.allocationId) where.id = dto.allocationId;
 
-    const allocations = await this.allocationRepo.find({ where });
+    const allocations = await this.allocationRepo.find({
+      where,
+      lock: { mode: "pessimistic_write" },
+      order: { createdDate: "ASC" },
+    });
     if (allocations.length === 0) {
       throw new BusinessException("No ALLOCATED lines to pick");
     }
 
     let anyShort = false;
     let totalShortfall = 0;
+    const shortfallByItem = new Map<string, number>();
 
     for (const allocation of allocations) {
       const originalQty = allocation.quantity;
@@ -356,6 +361,10 @@ export class OutboundService {
       if (isShort) {
         anyShort = true;
         totalShortfall += shortfall;
+        shortfallByItem.set(
+          allocation.outboundItemId,
+          (shortfallByItem.get(allocation.outboundItemId) ?? 0) + shortfall,
+        );
       }
 
       allocation.quantity = pickQty;
@@ -444,11 +453,14 @@ export class OutboundService {
 
     // No ALLOCATED lines left — resolve shortfall / complete pick
     if (anyShort && onShort === NSOutbound.EShortPickAction.REALLOCATE) {
-      const reallocated = await this.tryReallocateShortfall(outbound.id!);
+      const reallocated = await this.softReserveShortfall(
+        outbound,
+        shortfallByItem,
+      );
       if (reallocated > 0) {
         await this.outboxService.enqueue({
           eventName: "picking.short_picked",
-          idempotencyKey: `picking.short_picked:${outbound.id}:${Date.now()}`,
+          idempotencyKey: `picking.short_picked:${outbound.id}:reallocate`,
           tenantId: outbound.tenantId,
           payload: {
             outboundId: outbound.id,
@@ -977,39 +989,70 @@ export class OutboundService {
     });
   }
 
-  /** Attempt to soft-reserve shortfall after short-pick. Returns qty newly allocated. */
-  private async tryReallocateShortfall(outboundId: string): Promise<number> {
-    const outbound = await this.findOutboundOrFail(outboundId, { items: true });
-    outbound.status = NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED;
-    await this.outboundRepo.save(outbound);
+  /**
+   * Soft-reserve only the short-picked gap (no nested full allocate).
+   * Returns qty newly allocated.
+   */
+  private async softReserveShortfall(
+    outbound: OutboundEntity,
+    shortfallByItem: Map<string, number>,
+  ): Promise<number> {
+    if (shortfallByItem.size === 0) return 0;
 
-    const before = await this.allocationRepo.find({
-      where: {
-        tenantId: clientSessionContext.tenantId,
-        outboundId,
-        status: NSOutbound.EAllocationStatus.ALLOCATED,
-      },
-    });
-    const beforeQty = before.reduce((sum, row) => sum + row.quantity, 0);
+    const tenantId = clientSessionContext.tenantId;
+    let totalAllocated = 0;
+    const items = await this.reloadItems(outbound.id!);
 
-    try {
-      await this.allocate(outboundId, {
-        allowPartial: true,
-        strategy: NSOutbound.EAllocationLogic.FIFO,
-      });
-    } catch {
-      return 0;
+    for (const item of items) {
+      let remaining = shortfallByItem.get(item.id!) ?? 0;
+      if (remaining <= 0) continue;
+
+      const candidates = await this.findAllocatableBalances(
+        outbound.warehouseId,
+        item.productId,
+        NSOutbound.EAllocationLogic.FIFO,
+      );
+
+      for (const balance of candidates) {
+        if (remaining <= 0) break;
+        const locked = await this.inventoryRepo.findOne({
+          where: { id: balance.id, tenantId },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!locked) continue;
+
+        const reserved = await this.reservedQty(locked.id!);
+        const available = locked.quantity - reserved;
+        if (available <= 0) continue;
+
+        const take = Math.min(available, remaining);
+        await this.allocationRepo.save(
+          this.allocationRepo.create({
+            tenantId,
+            outboundId: outbound.id,
+            outboundItemId: item.id,
+            inventoryId: locked.id,
+            locationId: locked.locationId,
+            lpnId: locked.lpnId ?? null,
+            quantity: take,
+            status: NSOutbound.EAllocationStatus.ALLOCATED,
+          }),
+        );
+
+        remaining -= take;
+        item.allocatedQuantity += take;
+        totalAllocated += take;
+      }
+
+      await this.outboundItemRepo.save(item);
     }
 
-    const after = await this.allocationRepo.find({
-      where: {
-        tenantId: clientSessionContext.tenantId,
-        outboundId,
-        status: NSOutbound.EAllocationStatus.ALLOCATED,
-      },
-    });
-    const afterQty = after.reduce((sum, row) => sum + row.quantity, 0);
-    return Math.max(0, afterQty - beforeQty);
+    if (totalAllocated > 0) {
+      outbound.status = this.resolveAllocationStatus(await this.reloadItems(outbound.id!));
+      await this.outboundRepo.save(outbound);
+    }
+
+    return totalAllocated;
   }
 
   /** Record remaining requested − allocated − backorder gap as backorder. */

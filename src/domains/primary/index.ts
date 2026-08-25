@@ -86,3 +86,7 @@ export * from "./wave/wave.entity";
 export * from "./wave/wave.repo";
 export * from "./idempotency-key/idempotency-key.entity";
 export * from "./idempotency-key/idempotency-key.repo";
+export * from "./cycle-count-session/cycle-count-session.entity";
+export * from "./cycle-count-session/cycle-count-session.repo";
+export * from "./cycle-count-detail/cycle-count-detail.entity";
+export * from "./cycle-count-detail/cycle-count-detail.repo";

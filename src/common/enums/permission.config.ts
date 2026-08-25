@@ -94,6 +94,13 @@ export namespace NSPermissionConfig {
     DASHBOARD: {
       VIEW: "DASHBOARD.VIEW",
     },
+    CYCLE_COUNT: {
+      VIEW: "CYCLE_COUNT.VIEW",
+      CREATE: "CYCLE_COUNT.CREATE",
+      COUNT: "CYCLE_COUNT.COUNT",
+      COMPLETE: "CYCLE_COUNT.COMPLETE",
+      CANCEL: "CYCLE_COUNT.CANCEL",
+    },
     REPORTING: {
       VIEW: "REPORTING.VIEW",
     },
