@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepo } from "ape-nestjs-typeorm3-kit";
 import { Between, IsNull } from "typeorm";
 import { Transactional } from "typeorm-transactional";
@@ -30,6 +30,8 @@ import {
 
 @Injectable()
 export class BillingService {
+  private readonly logger = new Logger(BillingService.name);
+
   constructor(
     @InjectRepo(ContractRepo) private readonly contractRepo: ContractRepo,
     @InjectRepo(BillingEventRepo)
@@ -300,8 +302,33 @@ export class BillingService {
 
   private async snapshotContracts(contracts: ContractEntity[]) {
     const created = [];
+    const snapshotAt = this.utcMidnight(new Date());
 
     for (const contract of contracts) {
+      const siblings = await this.contractRepo.find({
+        where: {
+          tenantId: contract.tenantId,
+          warehouseId: contract.warehouseId,
+          status: NSBilling.EContractStatus.ACTIVE,
+        },
+      });
+      if (siblings.length !== 1) {
+        this.logger.warn(
+          `Skip storage snapshot: ${siblings.length} ACTIVE contracts for warehouse ${contract.warehouseId}`,
+        );
+        continue;
+      }
+
+      const existing = await this.billingEventRepo.findOne({
+        where: {
+          tenantId: contract.tenantId,
+          contractId: contract.id,
+          eventType: NSBilling.EBillingEventType.STORAGE_SNAPSHOT,
+          occurredAt: snapshotAt,
+        },
+      });
+      if (existing) continue;
+
       const balances = await this.inventoryRepo.find({
         where: {
           tenantId: contract.tenantId,
@@ -326,7 +353,7 @@ export class BillingService {
           quantity,
           unitAmount,
           amount,
-          occurredAt: new Date(),
+          occurredAt: snapshotAt,
           referenceType: "STORAGE_SNAPSHOT",
           referenceId: null,
           note: `Snapshot qty=${quantity}`,
@@ -336,6 +363,12 @@ export class BillingService {
     }
 
     return { count: created.length, events: created };
+  }
+
+  private utcMidnight(date: Date): Date {
+    return new Date(
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+    );
   }
 
   async recordHandlingEvent(params: {

@@ -2,6 +2,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { BusinessException } from "~/@systems/exceptions";
 import { NSInventory } from "~/common/enums";
 import {
+  InventoryAllocationRepo,
   InventoryRepo,
   InventoryTransactionRepo,
   LocationRepo,
@@ -29,8 +30,10 @@ describe("InventoryService", () => {
     save: jest.Mock;
     create: jest.Mock;
     findPagination: jest.Mock;
+    remove: jest.Mock;
   };
   let txnRepo: { save: jest.Mock; create: jest.Mock };
+  let allocationRepo: { find: jest.Mock };
   let productRepo: { findOne: jest.Mock };
   let locationRepo: { findOne: jest.Mock };
   let lpnRepo: { findOne: jest.Mock };
@@ -53,11 +56,13 @@ describe("InventoryService", () => {
       save: jest.fn(async (row) => ({ id: row.id ?? "inv-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
       findPagination: jest.fn(),
+      remove: jest.fn(async (row) => row),
     };
     txnRepo = {
       save: jest.fn(async (row) => row),
       create: jest.fn((row) => row),
     };
+    allocationRepo = { find: jest.fn().mockResolvedValue([]) };
     productRepo = { findOne: jest.fn().mockResolvedValue(product) };
     locationRepo = {
       findOne: jest.fn(async ({ where }) => {
@@ -73,6 +78,7 @@ describe("InventoryService", () => {
         InventoryService,
         { provide: InventoryRepo, useValue: inventoryRepo },
         { provide: InventoryTransactionRepo, useValue: txnRepo },
+        { provide: InventoryAllocationRepo, useValue: allocationRepo },
         { provide: ProductRepo, useValue: productRepo },
         { provide: LocationRepo, useValue: locationRepo },
         { provide: LpnRepo, useValue: lpnRepo },
@@ -151,6 +157,64 @@ describe("InventoryService", () => {
       ).rejects.toBeInstanceOf(BusinessException);
     });
 
+    it("rejects move that would dip into ALLOCATED qty", async () => {
+      inventoryRepo.findOne.mockResolvedValue({
+        id: "inv-1",
+        tenantId: "tenant-1",
+        warehouseId: "wh-1",
+        productId: "prod-1",
+        locationId: "loc-a",
+        quantity: 10,
+        inventoryStatus: NSInventory.EStatus.GOOD,
+        lpnId: null,
+        batchNumber: null,
+        expiryDate: null,
+      });
+      allocationRepo.find.mockResolvedValue([{ quantity: 8 }]);
+
+      await expect(
+        service.move({
+          inventoryId: "inv-1",
+          toLocationId: "loc-b",
+          quantity: 5,
+        }),
+      ).rejects.toBeInstanceOf(BusinessException);
+    });
+
+    it("consumeReserved allows moving allocated qty (pick)", async () => {
+      const source = {
+        id: "inv-1",
+        tenantId: "tenant-1",
+        warehouseId: "wh-1",
+        productId: "prod-1",
+        locationId: "loc-a",
+        quantity: 10,
+        inventoryStatus: NSInventory.EStatus.GOOD,
+        lpnId: null,
+        batchNumber: null,
+        expiryDate: null,
+      };
+      inventoryRepo.findOne
+        .mockResolvedValueOnce(source)
+        .mockResolvedValueOnce(null);
+      allocationRepo.find.mockResolvedValue([{ quantity: 8 }]);
+      inventoryRepo.save.mockImplementation(async (row) => ({
+        id: row.id ?? "inv-2",
+        ...row,
+      }));
+
+      await service.move(
+        {
+          inventoryId: "inv-1",
+          toLocationId: "loc-b",
+          quantity: 8,
+        },
+        { consumeReserved: true },
+      );
+
+      expect(txnRepo.save).toHaveBeenCalled();
+    });
+
     it("writes MOVEMENT ledger with from/to locations", async () => {
       const source = {
         id: "inv-1",
@@ -220,6 +284,58 @@ describe("InventoryService", () => {
         expect.objectContaining({
           transactionType: NSInventory.ETransactionType.HOLD,
           quantity: 0,
+        }),
+      );
+    });
+
+    it("blocks hold when entire qty is ALLOCATED", async () => {
+      inventoryRepo.findOne.mockResolvedValue({
+        id: "inv-1",
+        tenantId: "tenant-1",
+        warehouseId: "wh-1",
+        productId: "prod-1",
+        locationId: "loc-a",
+        quantity: 7,
+        inventoryStatus: NSInventory.EStatus.GOOD,
+        lpnId: null,
+      });
+      allocationRepo.find.mockResolvedValue([{ quantity: 7 }]);
+
+      await expect(
+        service.hold({ inventoryId: "inv-1" }),
+      ).rejects.toBeInstanceOf(BusinessException);
+    });
+
+    it("splits unreserved qty onto a hold grain", async () => {
+      inventoryRepo.findOne
+        .mockResolvedValueOnce({
+          id: "inv-1",
+          tenantId: "tenant-1",
+          warehouseId: "wh-1",
+          productId: "prod-1",
+          locationId: "loc-a",
+          quantity: 10,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          lpnId: null,
+          containerId: null,
+          batchNumber: null,
+          expiryDate: null,
+        })
+        .mockResolvedValueOnce(null);
+      allocationRepo.find.mockResolvedValue([{ quantity: 4 }]);
+      inventoryRepo.save.mockImplementation(async (row) => ({
+        id: row.id ?? "inv-hold",
+        ...row,
+      }));
+
+      const saved = await service.hold({ inventoryId: "inv-1" });
+
+      expect(saved.inventoryStatus).toBe(NSInventory.EStatus.QA_HOLD);
+      expect(saved.quantity).toBe(6);
+      expect(txnRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transactionType: NSInventory.ETransactionType.HOLD,
+          quantity: 6,
         }),
       );
     });

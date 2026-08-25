@@ -1,10 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { Column, Entity, Unique } from "typeorm";
+import { Column, Entity } from "typeorm";
 import { NSNumbering } from "~/common/enums";
 import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
 
 @Entity("numbering_configs")
-@Unique(["tenantId", "entityType"])
 export class NumberingConfigEntity extends PrimaryBaseEntity {
   @ApiProperty({ enum: NSNumbering.EEntityType })
   @Column({ type: "varchar", length: 50 })

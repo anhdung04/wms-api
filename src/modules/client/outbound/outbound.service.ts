@@ -212,8 +212,14 @@ export class OutboundService {
 
       for (const balance of candidates) {
         if (remaining <= 0) break;
-        const reserved = await this.reservedQty(balance.id!);
-        const available = balance.quantity - reserved;
+        const locked = await this.inventoryRepo.findOne({
+          where: { id: balance.id, tenantId },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (!locked) continue;
+
+        const reserved = await this.reservedQty(locked.id!);
+        const available = locked.quantity - reserved;
         if (available <= 0) continue;
 
         const take = Math.min(available, remaining);
@@ -222,9 +228,9 @@ export class OutboundService {
             tenantId,
             outboundId: outbound.id,
             outboundItemId: item.id,
-            inventoryId: balance.id,
-            locationId: balance.locationId,
-            lpnId: balance.lpnId ?? null,
+            inventoryId: locked.id,
+            locationId: locked.locationId,
+            lpnId: locked.lpnId ?? null,
             quantity: take,
             status: NSOutbound.EAllocationStatus.ALLOCATED,
           }),
@@ -354,12 +360,15 @@ export class OutboundService {
 
       allocation.quantity = pickQty;
 
-      const { target } = await this.inventoryService.move({
-        inventoryId: allocation.inventoryId,
-        toLocationId: staging.id!,
-        quantity: pickQty,
-        notes: `OUTBOUND_PICK:${outbound.id}`,
-      });
+      const { target } = await this.inventoryService.move(
+        {
+          inventoryId: allocation.inventoryId,
+          toLocationId: staging.id!,
+          quantity: pickQty,
+          notes: `OUTBOUND_PICK:${outbound.id}`,
+        },
+        { consumeReserved: true },
+      );
 
       const pendingTask = await this.pickTaskRepo.findOne({
         where: {
@@ -665,9 +674,11 @@ export class OutboundService {
     }
 
     const shippedByItem = new Map<string, number>();
+    let shippedQuantity = 0;
     for (const allocation of matching) {
       allocation.status = NSOutbound.EAllocationStatus.SHIPPED;
       await this.allocationRepo.save(allocation);
+      shippedQuantity += allocation.quantity;
       shippedByItem.set(
         allocation.outboundItemId,
         (shippedByItem.get(allocation.outboundItemId) ?? 0) +
@@ -732,6 +743,7 @@ export class OutboundService {
         carrierId: dto.carrierId ?? null,
         trackingNumber: dto.trackingNumber ?? null,
         containerIds,
+        quantity: shippedQuantity,
       },
     });
 

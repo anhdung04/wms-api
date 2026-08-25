@@ -121,7 +121,15 @@ describe("OutboundService", () => {
       create: jest.fn((row) => ({ ...row })),
     };
     locationRepo = { find: jest.fn(), findOne: jest.fn() };
-    inventoryRepo = { find: jest.fn().mockResolvedValue([]) };
+    inventoryRepo = {
+      find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn(async ({ where }) => {
+        const rows = await inventoryRepo.find();
+        return Array.isArray(rows)
+          ? (rows.find((row: { id?: string }) => row.id === where.id) ?? null)
+          : null;
+      }),
+    };
     inventoryService = {
       adjust: jest.fn().mockResolvedValue({}),
       move: jest.fn().mockResolvedValue({
@@ -362,6 +370,7 @@ describe("OutboundService", () => {
 
       expect(inventoryService.move).toHaveBeenCalledWith(
         expect.objectContaining({ quantity: 4 }),
+        { consumeReserved: true },
       );
       expect(pickTaskRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -651,6 +660,7 @@ describe("OutboundService", () => {
             outboundId: "out-1",
             shipmentId: "shp-1",
             containerIds: ["cnt-1"],
+            quantity: 10,
           }),
         }),
       );

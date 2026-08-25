@@ -18,6 +18,14 @@ describe("NumberingConfigService", () => {
   let service: NumberingConfigService;
   let repo: Record<string, jest.Mock>;
   let qb: { where: jest.Mock; andWhere: jest.Mock; getOne: jest.Mock };
+  let updateQb: {
+    update: jest.Mock;
+    set: jest.Mock;
+    where: jest.Mock;
+    andWhere: jest.Mock;
+    returning: jest.Mock;
+    execute: jest.Mock;
+  };
 
   beforeEach(async () => {
     qb = {
@@ -25,12 +33,24 @@ describe("NumberingConfigService", () => {
       andWhere: jest.fn().mockReturnThis(),
       getOne: jest.fn().mockResolvedValue(null),
     };
+    updateQb = {
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      returning: jest.fn().mockReturnThis(),
+      execute: jest.fn().mockResolvedValue({
+        raw: [{ currentValue: 8, prefix: "INB-", padLength: 4 }],
+      }),
+    };
     repo = {
       findOne: jest.fn(),
       findPagination: jest.fn(),
       save: jest.fn(async (row) => row),
       create: jest.fn((row) => ({ ...row })),
-      createQueryBuilder: jest.fn(() => qb),
+      createQueryBuilder: jest.fn((alias?: string) =>
+        alias ? qb : updateQb,
+      ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -56,9 +76,8 @@ describe("NumberingConfigService", () => {
       const ref = await service.nextReference(NSNumbering.EEntityType.INBOUND);
 
       expect(ref).toBe("INB-0008");
-      expect(repo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ currentValue: 8 }),
-      );
+      expect(updateQb.execute).toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
     });
 
     it("throws when no active config", async () => {

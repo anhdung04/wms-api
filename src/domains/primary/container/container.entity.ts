@@ -8,6 +8,9 @@ import { PackEntity } from "~/domains/primary/packing/pack.entity";
 import { ShipmentEntity } from "~/domains/primary/shipment/shipment.entity";
 
 @Entity("containers")
+@Index("UQ_containers_tenant_barcode", ["tenantId", "barcode"], {
+  unique: true,
+})
 export class ContainerEntity extends PrimaryBaseEntity {
   @ApiProperty({ example: "CNT-SO1-01" })
   @Column({ type: "varchar", length: 50 })

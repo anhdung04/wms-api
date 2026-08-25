@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { Column, Entity, Index, JoinColumn, ManyToOne } from "typeorm";
+import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from "typeorm";
 import { NSInventory } from "~/common/enums";
 import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
 import { ContainerEntity } from "~/domains/primary/container/container.entity";
@@ -9,6 +9,7 @@ import { ProductEntity } from "~/domains/primary/product/product.entity";
 import { WarehouseEntity } from "~/domains/primary/warehouse/warehouse.entity";
 
 @Entity("inventories")
+@Check(`"quantity" >= 0`)
 export class InventoryEntity extends PrimaryBaseEntity {
   @ApiProperty()
   @Column({ type: "uuid" })

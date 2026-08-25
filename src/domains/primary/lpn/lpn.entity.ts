@@ -6,6 +6,7 @@ import { LocationEntity } from "~/domains/primary/location/location.entity";
 import { WarehouseEntity } from "~/domains/primary/warehouse/warehouse.entity";
 
 @Entity("lpns")
+@Index("UQ_lpns_tenant_lpnNumber", ["tenantId", "lpnNumber"], { unique: true })
 export class LpnEntity extends PrimaryBaseEntity {
   @ApiProperty({ example: "LPN-0001" })
   @Column({ type: "varchar", length: 50 })

@@ -1,9 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepo } from "ape-nestjs-typeorm3-kit";
+import { IsNull } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
 import { NSNumbering } from "~/common/enums";
 import { NumberingConfigRepo } from "~/domains/primary";
+import { NumberingConfigEntity } from "~/domains/primary/numbering-config/numbering-config.entity";
 import { clientSessionContext } from "../client-session.context";
 import {
   CreateNumberingConfigDto,
@@ -39,12 +41,16 @@ export class NumberingConfigService {
   @Transactional()
   async create(data: CreateNumberingConfigDto) {
     const tenantId = clientSessionContext.tenantId;
-    const exists = await this.repo.findOne({
-      where: { tenantId, entityType: data.entityType },
-    });
+    const exists = await this.findByScope(
+      tenantId,
+      data.entityType,
+      data.warehouseId ?? null,
+    );
     if (exists) {
       throw new BusinessException(
-        `Numbering config for ${data.entityType} already exists`,
+        data.warehouseId
+          ? `Numbering config for ${data.entityType} already exists for this warehouse`
+          : `Numbering config for ${data.entityType} already exists`,
       );
     }
 
@@ -65,13 +71,22 @@ export class NumberingConfigService {
   @Transactional()
   async update(id: string, data: UpdateNumberingConfigDto) {
     const row = await this.detail(id);
-    if (data.entityType && data.entityType !== row.entityType) {
-      const exists = await this.repo.findOne({
-        where: { tenantId: row.tenantId, entityType: data.entityType },
-      });
-      if (exists) {
+    const nextEntityType = data.entityType ?? row.entityType;
+    const nextWarehouseId =
+      data.warehouseId !== undefined ? data.warehouseId : row.warehouseId;
+    const scopeChanged =
+      nextEntityType !== row.entityType ||
+      (nextWarehouseId ?? null) !== (row.warehouseId ?? null);
+
+    if (scopeChanged) {
+      const exists = await this.findByScope(
+        row.tenantId,
+        nextEntityType,
+        nextWarehouseId ?? null,
+      );
+      if (exists && exists.id !== row.id) {
         throw new BusinessException(
-          `Numbering config for ${data.entityType} already exists`,
+          `Numbering config for ${nextEntityType} already exists`,
         );
       }
     }
@@ -124,10 +139,48 @@ export class NumberingConfigService {
       );
     }
 
-    config.currentValue += 1;
-    await this.repo.save(config);
+    const result = await this.repo
+      .createQueryBuilder()
+      .update(NumberingConfigEntity)
+      .set({ currentValue: () => `"currentValue" + 1` })
+      .where("id = :id", { id: config.id })
+      .andWhere(`"isActive" = true`)
+      .returning(["currentValue", "prefix", "padLength"])
+      .execute();
 
-    const padded = String(config.currentValue).padStart(config.padLength, "0");
-    return `${config.prefix}${padded}`;
+    const raw = result.raw?.[0] as
+      | {
+          currentValue?: number;
+          currentvalue?: number;
+          prefix?: string;
+          padLength?: number;
+          padlength?: number;
+        }
+      | undefined;
+    if (!raw) {
+      throw new BusinessException(
+        `No active numbering config for ${entityType}; provide referenceNumber`,
+      );
+    }
+
+    const currentValue = Number(raw.currentValue ?? raw.currentvalue);
+    const prefix = raw.prefix ?? config.prefix;
+    const padLength = Number(raw.padLength ?? raw.padlength ?? config.padLength);
+    const padded = String(currentValue).padStart(padLength, "0");
+    return `${prefix}${padded}`;
+  }
+
+  private async findByScope(
+    tenantId: string,
+    entityType: NSNumbering.EEntityType,
+    warehouseId: string | null,
+  ) {
+    return this.repo.findOne({
+      where: {
+        tenantId,
+        entityType,
+        warehouseId: warehouseId ?? IsNull(),
+      } as any,
+    });
   }
 }

@@ -60,6 +60,7 @@ describe("BillingService", () => {
     };
     billingEventRepo = {
       find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn().mockResolvedValue(null),
       findPagination: jest.fn(),
       save: jest.fn(async (row) => ({ id: row.id ?? "evt-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
@@ -144,6 +145,26 @@ describe("BillingService", () => {
           contractId: "ctr-1",
         }),
       );
+    });
+
+    it("skips snapshot when warehouse has multiple ACTIVE contracts", async () => {
+      const other = { ...contract, id: "ctr-2", customerId: "cus-2" };
+      contractRepo.find.mockResolvedValue([contract, other]);
+
+      const result = await service.runSystemStorageSnapshots();
+
+      expect(result.count).toBe(0);
+      expect(billingEventRepo.save).not.toHaveBeenCalled();
+    });
+
+    it("skips snapshot when already taken for UTC day", async () => {
+      contractRepo.find.mockResolvedValue([contract]);
+      billingEventRepo.findOne.mockResolvedValue({ id: "evt-existing" });
+
+      const result = await service.runSystemStorageSnapshots();
+
+      expect(result.count).toBe(0);
+      expect(billingEventRepo.save).not.toHaveBeenCalled();
     });
   });
 

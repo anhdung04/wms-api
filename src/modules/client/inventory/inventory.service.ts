@@ -3,8 +3,9 @@ import { InjectRepo } from "ape-nestjs-typeorm3-kit";
 import { IsNull } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
-import { NSInventory } from "~/common/enums";
+import { NSInventory, NSOutbound } from "~/common/enums";
 import {
+  InventoryAllocationRepo,
   InventoryRepo,
   InventoryTransactionRepo,
   LocationRepo,
@@ -36,12 +37,22 @@ type BalanceGrain = {
   expiryDate?: string | null;
 };
 
+function isPgUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const driverError = (error as { driverError?: { code?: string } })
+    .driverError;
+  if (driverError?.code === "23505") return true;
+  return (error as { code?: string }).code === "23505";
+}
+
 @Injectable()
 export class InventoryService {
   constructor(
     @InjectRepo(InventoryRepo) private readonly inventoryRepo: InventoryRepo,
     @InjectRepo(InventoryTransactionRepo)
     private readonly txnRepo: InventoryTransactionRepo,
+    @InjectRepo(InventoryAllocationRepo)
+    private readonly allocationRepo: InventoryAllocationRepo,
     @InjectRepo(ProductRepo) private readonly productRepo: ProductRepo,
     @InjectRepo(LocationRepo) private readonly locationRepo: LocationRepo,
     @InjectRepo(LpnRepo) private readonly lpnRepo: LpnRepo,
@@ -83,7 +94,7 @@ export class InventoryService {
     let inventory: InventoryEntity;
 
     if (dto.inventoryId) {
-      inventory = await this.detail(dto.inventoryId);
+      inventory = await this.lockRow(dto.inventoryId);
     } else {
       if (!dto.productId || !dto.locationId) {
         throw new BusinessException(
@@ -112,8 +123,18 @@ export class InventoryService {
       };
 
       inventory =
-        (await this.findBalance(grain)) ??
+        (await this.findBalance(grain, true)) ??
         (await this.createBalance(grain, 0));
+    }
+
+    if (dto.delta < 0) {
+      const reserved = await this.reservedQty(inventory.id!);
+      const available = inventory.quantity - reserved;
+      if (Math.abs(dto.delta) > available) {
+        throw new BusinessException(
+          "Adjustment exceeds available (unreserved) stock",
+        );
+      }
     }
 
     const nextQty = inventory.quantity + dto.delta;
@@ -140,12 +161,20 @@ export class InventoryService {
   }
 
   @Transactional()
-  async move(dto: MoveInventoryDto) {
-    const source = await this.detail(dto.inventoryId);
+  async move(
+    dto: MoveInventoryDto,
+    options?: { consumeReserved?: boolean },
+  ) {
+    const source = await this.lockRow(dto.inventoryId);
     if (source.inventoryStatus !== NSInventory.EStatus.GOOD) {
       throw new BusinessException("Only GOOD inventory can be moved");
     }
-    if (dto.quantity > source.quantity) {
+
+    const reserved = await this.reservedQty(source.id!);
+    const maxQty = options?.consumeReserved
+      ? source.quantity
+      : source.quantity - reserved;
+    if (dto.quantity > maxQty) {
       throw new BusinessException("Move quantity exceeds available stock");
     }
 
@@ -171,7 +200,7 @@ export class InventoryService {
       expiryDate: source.expiryDate ?? null,
     };
 
-    let target = await this.findBalance(grain);
+    let target = await this.findBalance(grain, true);
     if (!target) {
       target = await this.createBalance(grain, dto.quantity);
     } else {
@@ -221,14 +250,17 @@ export class InventoryService {
       throw new BusinessException("Quantity must be a positive integer");
     }
 
-    const source = await this.detail(dto.inventoryId);
+    const source = await this.lockRow(dto.inventoryId);
     if (source.inventoryStatus !== NSInventory.EStatus.GOOD) {
       throw new BusinessException("Only GOOD inventory can be packed");
     }
     if (source.containerId) {
       throw new BusinessException("Inventory is already in a container");
     }
-    if (dto.quantity > source.quantity) {
+
+    const reserved = await this.reservedQty(source.id!);
+    const available = source.quantity - reserved;
+    if (dto.quantity > available) {
       throw new BusinessException("Pack quantity exceeds available stock");
     }
 
@@ -246,7 +278,7 @@ export class InventoryService {
       expiryDate: source.expiryDate ?? null,
     };
 
-    let target = await this.findBalance(grain);
+    let target = await this.findBalance(grain, true);
     if (!target) {
       target = await this.createBalance(grain, dto.quantity);
     } else {
@@ -282,7 +314,7 @@ export class InventoryService {
 
   @Transactional()
   async hold(dto: HoldInventoryDto) {
-    const inventory = await this.detail(dto.inventoryId);
+    const inventory = await this.lockRow(dto.inventoryId);
     if (inventory.inventoryStatus !== NSInventory.EStatus.GOOD) {
       throw new BusinessException("Only GOOD inventory can be held");
     }
@@ -290,6 +322,50 @@ export class InventoryService {
       dto.targetStatus === NSInventory.EStatus.DAMAGED
         ? NSInventory.EStatus.DAMAGED
         : NSInventory.EStatus.QA_HOLD;
+
+    const reserved = await this.reservedQty(inventory.id!);
+    if (reserved > 0 && reserved >= inventory.quantity) {
+      throw new BusinessException(
+        "Cannot hold inventory with outstanding ALLOCATED quantity",
+      );
+    }
+
+    if (reserved > 0) {
+      const unreserved = inventory.quantity - reserved;
+      inventory.quantity = reserved;
+      await this.inventoryRepo.save(inventory);
+
+      const holdGrain: BalanceGrain = {
+        productId: inventory.productId,
+        locationId: inventory.locationId,
+        warehouseId: inventory.warehouseId,
+        lpnId: inventory.lpnId ?? null,
+        containerId: inventory.containerId ?? null,
+        inventoryStatus: target,
+        batchNumber: inventory.batchNumber ?? null,
+        expiryDate: inventory.expiryDate ?? null,
+      };
+
+      let holdRow = await this.findBalance(holdGrain, true);
+      if (!holdRow) {
+        holdRow = await this.createBalance(holdGrain, unreserved);
+      } else {
+        holdRow.quantity += unreserved;
+        holdRow = await this.inventoryRepo.save(holdRow);
+      }
+
+      await this.writeLedger({
+        warehouseId: holdRow.warehouseId,
+        productId: holdRow.productId,
+        inventoryId: holdRow.id,
+        lpnId: holdRow.lpnId,
+        transactionType: NSInventory.ETransactionType.HOLD,
+        quantity: unreserved,
+        notes: dto.reason,
+      });
+
+      return holdRow;
+    }
 
     inventory.inventoryStatus = target;
     const saved = await this.inventoryRepo.save(inventory);
@@ -309,7 +385,7 @@ export class InventoryService {
 
   @Transactional()
   async release(dto: ReleaseInventoryDto) {
-    const inventory = await this.detail(dto.inventoryId);
+    const inventory = await this.lockRow(dto.inventoryId);
     if (
       inventory.inventoryStatus !== NSInventory.EStatus.QA_HOLD &&
       inventory.inventoryStatus !== NSInventory.EStatus.DAMAGED
@@ -317,6 +393,37 @@ export class InventoryService {
       throw new BusinessException(
         "Only QA_HOLD or DAMAGED inventory can be released",
       );
+    }
+
+    const goodGrain: BalanceGrain = {
+      productId: inventory.productId,
+      locationId: inventory.locationId,
+      warehouseId: inventory.warehouseId,
+      lpnId: inventory.lpnId ?? null,
+      containerId: inventory.containerId ?? null,
+      inventoryStatus: NSInventory.EStatus.GOOD,
+      batchNumber: inventory.batchNumber ?? null,
+      expiryDate: inventory.expiryDate ?? null,
+    };
+
+    const existingGood = await this.findBalance(goodGrain, true);
+    if (existingGood && existingGood.id !== inventory.id) {
+      existingGood.quantity += inventory.quantity;
+      await this.inventoryRepo.save(existingGood);
+
+      await this.writeLedger({
+        warehouseId: inventory.warehouseId,
+        productId: inventory.productId,
+        inventoryId: existingGood.id,
+        lpnId: inventory.lpnId,
+        transactionType: NSInventory.ETransactionType.RELEASE,
+        quantity: inventory.quantity,
+        notes: dto.notes,
+      });
+
+      inventory.quantity = 0;
+      await this.inventoryRepo.remove(inventory);
+      return existingGood;
     }
 
     inventory.inventoryStatus = NSInventory.EStatus.GOOD;
@@ -335,7 +442,29 @@ export class InventoryService {
     return saved;
   }
 
-  private async findBalance(grain: BalanceGrain) {
+  private async lockRow(id: string): Promise<InventoryEntity> {
+    const tenantId = clientSessionContext.tenantId;
+    const row = await this.inventoryRepo.findOne({
+      where: { id, tenantId },
+      lock: { mode: "pessimistic_write" },
+    });
+    if (!row) throw new BusinessException("Inventory not found");
+    assertWarehouseAccess(row.warehouseId);
+    return row;
+  }
+
+  private async reservedQty(inventoryId: string): Promise<number> {
+    const rows = await this.allocationRepo.find({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        inventoryId,
+        status: NSOutbound.EAllocationStatus.ALLOCATED,
+      },
+    });
+    return rows.reduce((sum, row) => sum + row.quantity, 0);
+  }
+
+  private async findBalance(grain: BalanceGrain, lock = false) {
     const tenantId = clientSessionContext.tenantId;
     return this.inventoryRepo.findOne({
       where: {
@@ -349,6 +478,7 @@ export class InventoryService {
         lpnId: grain.lpnId ?? IsNull(),
         containerId: grain.containerId ?? IsNull(),
       } as any,
+      ...(lock ? { lock: { mode: "pessimistic_write" as const } } : {}),
     });
   }
 
@@ -357,20 +487,27 @@ export class InventoryService {
       throw new BusinessException("Inventory quantity cannot be negative");
     }
     const tenantId = clientSessionContext.tenantId;
-    return this.inventoryRepo.save(
-      this.inventoryRepo.create({
-        tenantId,
-        warehouseId: grain.warehouseId,
-        productId: grain.productId,
-        locationId: grain.locationId,
-        lpnId: grain.lpnId ?? null,
-        containerId: grain.containerId ?? null,
-        inventoryStatus: grain.inventoryStatus,
-        batchNumber: grain.batchNumber ?? null,
-        expiryDate: grain.expiryDate ?? null,
-        quantity,
-      }),
-    );
+    try {
+      return await this.inventoryRepo.save(
+        this.inventoryRepo.create({
+          tenantId,
+          warehouseId: grain.warehouseId,
+          productId: grain.productId,
+          locationId: grain.locationId,
+          lpnId: grain.lpnId ?? null,
+          containerId: grain.containerId ?? null,
+          inventoryStatus: grain.inventoryStatus,
+          batchNumber: grain.batchNumber ?? null,
+          expiryDate: grain.expiryDate ?? null,
+          quantity,
+        }),
+      );
+    } catch (error) {
+      if (!isPgUniqueViolation(error)) throw error;
+      const existing = await this.findBalance(grain, true);
+      if (existing) return existing;
+      throw error;
+    }
   }
 
   private async assertProduct(productId: string) {

@@ -4,7 +4,6 @@ import { InjectRepo } from "ape-nestjs-typeorm3-kit";
 import { NSBilling } from "~/common/enums";
 import {
   InboundItemRepo,
-  OutboundItemRepo,
   OutboundRepo,
 } from "~/domains/primary";
 import { BillingService } from "./billing.service";
@@ -18,8 +17,6 @@ export class BillingListenerService {
     @InjectRepo(InboundItemRepo)
     private readonly inboundItemRepo: InboundItemRepo,
     @InjectRepo(OutboundRepo) private readonly outboundRepo: OutboundRepo,
-    @InjectRepo(OutboundItemRepo)
-    private readonly outboundItemRepo: OutboundItemRepo,
   ) {}
 
   /**
@@ -66,9 +63,18 @@ export class BillingListenerService {
   @OnEvent("outbound.shipped")
   async onOutboundShipped(payload: {
     outboundId: string;
+    shipmentId?: string;
     warehouseId: string;
+    quantity?: number;
   }): Promise<void> {
     try {
+      if (!payload.shipmentId) {
+        this.logger.warn(
+          `Skip outbound.shipped billing: missing shipmentId outbound=${payload.outboundId}`,
+        );
+        return;
+      }
+
       const outbound = await this.outboundRepo.findOne({
         where: { id: payload.outboundId },
       });
@@ -81,21 +87,15 @@ export class BillingListenerService {
       );
       if (!contract) return;
 
-      const items = await this.outboundItemRepo.find({
-        where: { outboundId: outbound.id },
-      });
-      const quantity = items.reduce(
-        (sum, row) => sum + Number(row.shippedQuantity),
-        0,
-      );
-      if (quantity <= 0) return;
+      const quantity = Number(payload.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0) return;
 
       await this.billingService.recordHandlingEvent({
         contract,
         eventType: NSBilling.EBillingEventType.OUTBOUND_SHIPPED,
         quantity,
-        referenceType: "OUTBOUND",
-        referenceId: payload.outboundId,
+        referenceType: "SHIPMENT",
+        referenceId: payload.shipmentId,
         note: "Auto from outbound.shipped",
       });
     } catch (error) {
