@@ -6,6 +6,8 @@ export const KEY_HEADER = {
   REQUEST_ID: 'x-request-id',
   /** Partner / public API authentication */
   API_KEY: 'x-api-key',
+  /** Safe retry for write APIs — same key returns cached response */
+  IDEMPOTENCY_KEY: 'idempotency-key',
 };
 
 /** Attribute key trên RequestContext cho correlation */

@@ -22,6 +22,13 @@ import {
   UpdateWebhookEndpointDto,
 } from "./dto";
 
+function isPgUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const driverError = (error as { driverError?: { code?: string } }).driverError;
+  if (driverError?.code === "23505") return true;
+  return (error as { code?: string }).code === "23505";
+}
+
 @Injectable()
 export class WebhookService {
   private readonly logger = new Logger(WebhookService.name);
@@ -126,6 +133,7 @@ export class WebhookService {
     if (targets.length === 0) return;
 
     const referenceId =
+      (data.shipmentId as string | undefined) ||
       (data.inboundId as string | undefined) ||
       (data.outboundId as string | undefined) ||
       "unknown";
@@ -137,41 +145,28 @@ export class WebhookService {
     };
 
     for (const endpoint of targets) {
-      // Idempotent: skip if SUCCESS delivery already exists for same endpoint+event+ref
-      const existing = await this.deliveryRepo.find({
-        where: {
-          tenantId: resolvedTenantId,
-          webhookEndpointId: endpoint.id,
-          event,
-          status: NSWebhook.EDeliveryStatus.SUCCESS,
-        },
-        take: 20,
-      });
-      const alreadySent = existing.some(
-        (row) =>
-          (row.payload?.data as Record<string, unknown> | undefined)?.[
-            event === NSWebhook.EEvent.INBOUND_RECEIVED
-              ? "inboundId"
-              : "outboundId"
-          ] === referenceId,
-      );
-      if (alreadySent) {
-        this.logger.debug(
-          `Skip duplicate webhook ${event} endpoint=${endpoint.id} ref=${referenceId}`,
+      let delivery;
+      try {
+        delivery = await this.deliveryRepo.save(
+          this.deliveryRepo.create({
+            tenantId: resolvedTenantId,
+            webhookEndpointId: endpoint.id,
+            event,
+            referenceId,
+            payload: envelope,
+            status: NSWebhook.EDeliveryStatus.PENDING,
+            attemptCount: 0,
+          }),
         );
-        continue;
+      } catch (error) {
+        if (isPgUniqueViolation(error)) {
+          this.logger.debug(
+            `Skip duplicate webhook ${event} endpoint=${endpoint.id} ref=${referenceId}`,
+          );
+          continue;
+        }
+        throw error;
       }
-
-      const delivery = await this.deliveryRepo.save(
-        this.deliveryRepo.create({
-          tenantId: resolvedTenantId,
-          webhookEndpointId: endpoint.id,
-          event,
-          payload: envelope,
-          status: NSWebhook.EDeliveryStatus.PENDING,
-          attemptCount: 0,
-        }),
-      );
 
       if (!this.webhookQueue) {
         this.logger.warn(

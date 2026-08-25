@@ -33,4 +33,9 @@ export class ApiKeyEntity extends PrimaryBaseEntity {
   @ApiPropertyOptional()
   @Column({ type: "timestamptz", nullable: true })
   lastUsedAt?: Date | null;
+
+  /** Empty = all warehouses; otherwise partner/API access is scoped. */
+  @ApiPropertyOptional({ type: [String] })
+  @Column({ type: "simple-array", nullable: true })
+  warehouseIds?: string[] | null;
 }

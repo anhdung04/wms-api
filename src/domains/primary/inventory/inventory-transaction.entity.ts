@@ -49,6 +49,23 @@ export class InventoryTransactionEntity extends PrimaryBaseEntity {
   @Column({ type: "text", nullable: true })
   notes?: string | null;
 
+  @ApiPropertyOptional({ example: 10 })
+  @Column({ type: "integer", nullable: true })
+  beforeQty?: number | null;
+
+  @ApiPropertyOptional({ example: 15 })
+  @Column({ type: "integer", nullable: true })
+  afterQty?: number | null;
+
+  @ApiPropertyOptional({ example: "OUTBOUND_SHIP" })
+  @Column({ type: "varchar", length: 64, nullable: true })
+  referenceType?: string | null;
+
+  @ApiPropertyOptional()
+  @Column({ type: "uuid", nullable: true })
+  @Index()
+  referenceId?: string | null;
+
   @ManyToOne(() => WarehouseEntity)
   @JoinColumn({ name: "warehouseId" })
   warehouse: WarehouseEntity;

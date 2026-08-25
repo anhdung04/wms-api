@@ -41,6 +41,7 @@ export class ApiKeyService {
         scopes: dto.scopes,
         isActive: true,
         expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        warehouseIds: dto.warehouseIds?.length ? dto.warehouseIds : null,
       }),
     );
 
@@ -61,6 +62,9 @@ export class ApiKeyService {
     if (dto.name !== undefined) row.name = dto.name;
     if (dto.scopes !== undefined) row.scopes = dto.scopes;
     if (dto.isActive !== undefined) row.isActive = dto.isActive;
+    if (dto.warehouseIds !== undefined) {
+      row.warehouseIds = dto.warehouseIds.length ? dto.warehouseIds : null;
+    }
     const saved = await this.apiKeyRepo.save(row);
     return this.toPublic(saved);
   }

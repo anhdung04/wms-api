@@ -7,6 +7,7 @@ import {
   IsEnum,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
 } from "class-validator";
 import { PageRequest } from "~/@systems/utils/page.utils";
@@ -30,6 +31,15 @@ export class CreateApiKeyDto {
   @IsOptional()
   @IsDateString()
   expiresAt?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "Restrict partner API to these warehouses; omit for all",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID("4", { each: true })
+  warehouseIds?: string[];
 }
 
 export class UpdateApiKeyDto {
@@ -50,4 +60,10 @@ export class UpdateApiKeyDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID("4", { each: true })
+  warehouseIds?: string[];
 }

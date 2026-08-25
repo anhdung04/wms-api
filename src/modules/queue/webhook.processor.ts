@@ -102,6 +102,13 @@ export class WebhookProcessor extends WorkerHost {
         }
         await this.deliveryRepo.save(delivery);
       }
+      const maxAttempts =
+        typeof job.opts?.attempts === "number" ? job.opts.attempts : 5;
+      if (delivery.attemptCount >= maxAttempts) {
+        this.logger.error(
+          `Webhook DLQ deliveryId=${delivery.id} endpoint=${delivery.webhookEndpointId} event=${delivery.event} ref=${delivery.referenceId} attempts=${delivery.attemptCount}`,
+        );
+      }
       throw error;
     }
   }

@@ -20,6 +20,8 @@ export type ApiKeyRequestContext = {
   apiKeyId: string;
   tenantId: string;
   scopes: NSApiKey.EScope[];
+  /** Empty or undefined = all warehouses for tenant */
+  warehouseIds?: string[];
 };
 
 const RATE_LIMIT_MAX = 100;
@@ -79,11 +81,18 @@ export class ApiKeyGuard implements CanActivate {
     }
 
     RequestContext.setAttribute(KEY_SESSION_CONTEXT.TENANT, matched.tenantId);
+    const scopedWarehouseIds =
+      matched.warehouseIds?.filter((id) => id?.length) ?? [];
+    RequestContext.setAttribute(
+      KEY_SESSION_CONTEXT.API_KEY_WAREHOUSE_IDS,
+      scopedWarehouseIds,
+    );
 
     const apiContext: ApiKeyRequestContext = {
       apiKeyId: matched.id!,
       tenantId: matched.tenantId,
       scopes: matched.scopes,
+      warehouseIds: scopedWarehouseIds.length ? scopedWarehouseIds : undefined,
     };
     req.apiKeyContext = apiContext;
 

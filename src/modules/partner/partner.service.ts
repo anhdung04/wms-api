@@ -1,7 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepo } from "ape-nestjs-typeorm3-kit";
 import { Transactional } from "typeorm-transactional";
+import { In } from "typeorm";
+import { RequestContext } from "~/@core/context";
 import { BusinessException } from "~/@systems/exceptions";
+import { KEY_SESSION_CONTEXT } from "~/common/constants";
 import { NSInbound, NSOutbound } from "~/common/enums";
 import {
   CustomerRepo,
@@ -42,8 +45,12 @@ export class PartnerService {
 
   async getContext() {
     const tenantId = this.requireTenant();
+    const allowedIds = this.getScopedWarehouseIds();
     const warehouses = await this.warehouseRepo.find({
-      where: { tenantId },
+      where: {
+        tenantId,
+        ...(allowedIds?.length ? { id: In(allowedIds) } : {}),
+      },
       order: { code: "ASC" },
       take: 100,
     });
@@ -124,6 +131,7 @@ export class PartnerService {
       relations: { items: true, warehouse: true, supplier: true },
     });
     if (!inbound) throw new BusinessException("Inbound not found");
+    this.assertWarehouseAllowed(inbound.warehouseId);
     return inbound;
   }
 
@@ -193,13 +201,27 @@ export class PartnerService {
       relations: { items: true, warehouse: true, customer: true },
     });
     if (!outbound) throw new BusinessException("Outbound not found");
+    this.assertWarehouseAllowed(outbound.warehouseId);
     return outbound;
   }
 
   async listInventory(params: PartnerInventoryQueryDto) {
     const tenantId = this.requireTenant();
+    const allowedIds = this.getScopedWarehouseIds();
+
+    if (allowedIds?.length && !params.warehouseId) {
+      throw new BusinessException(
+        "warehouseId is required when API key is warehouse-scoped",
+      );
+    }
+
     const where: Record<string, unknown> = { tenantId };
-    if (params.warehouseId) where.warehouseId = params.warehouseId;
+    if (params.warehouseId) {
+      this.assertWarehouseAllowed(params.warehouseId);
+      where.warehouseId = params.warehouseId;
+    } else if (allowedIds?.length) {
+      where.warehouseId = In(allowedIds);
+    }
     if (params.productId) where.productId = params.productId;
 
     return this.inventoryRepo.findPagination(
@@ -223,6 +245,23 @@ export class PartnerService {
       where: { id: warehouseId, tenantId },
     });
     if (!warehouse) throw new BusinessException("Warehouse not found");
+    this.assertWarehouseAllowed(warehouseId);
+  }
+
+  /** null = unrestricted (all tenant warehouses) */
+  private getScopedWarehouseIds(): string[] | null {
+    const ids = RequestContext.getAttribute<string[]>(
+      KEY_SESSION_CONTEXT.API_KEY_WAREHOUSE_IDS,
+    );
+    if (!ids?.length) return null;
+    return ids;
+  }
+
+  private assertWarehouseAllowed(warehouseId: string): void {
+    const allowed = this.getScopedWarehouseIds();
+    if (allowed && !allowed.includes(warehouseId)) {
+      throw new BusinessException("Warehouse not allowed for this API key");
+    }
   }
 
   private async assertProductUom(

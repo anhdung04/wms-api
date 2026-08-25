@@ -61,6 +61,7 @@ describe("WebhookService", () => {
       expect.objectContaining({
         status: NSWebhook.EDeliveryStatus.PENDING,
         event: NSWebhook.EEvent.INBOUND_RECEIVED,
+        referenceId: "inb-1",
       }),
     );
     expect(webhookQueue.add).toHaveBeenCalledWith(
@@ -70,7 +71,7 @@ describe("WebhookService", () => {
     );
   });
 
-  it("skips enqueue when SUCCESS delivery already exists for reference", async () => {
+  it("skips enqueue when unique constraint rejects duplicate reference", async () => {
     endpointRepo.find.mockResolvedValue([
       {
         id: "ep-1",
@@ -80,12 +81,9 @@ describe("WebhookService", () => {
         secret: null,
       },
     ]);
-    deliveryRepo.find.mockResolvedValue([
-      {
-        status: NSWebhook.EDeliveryStatus.SUCCESS,
-        payload: { data: { outboundId: "out-1" } },
-      },
-    ]);
+    deliveryRepo.save.mockRejectedValueOnce({
+      driverError: { code: "23505" },
+    });
 
     await service.dispatch(NSWebhook.EEvent.OUTBOUND_SHIPPED, {
       outboundId: "out-1",

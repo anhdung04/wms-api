@@ -20,3 +20,11 @@ export namespace NSWebhook {
     FAILED = "FAILED",
   }
 }
+
+export namespace NSIdempotency {
+  export enum EStatus {
+    IN_PROGRESS = "IN_PROGRESS",
+    COMPLETED = "COMPLETED",
+    FAILED = "FAILED",
+  }
+}
