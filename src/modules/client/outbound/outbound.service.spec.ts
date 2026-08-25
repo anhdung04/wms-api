@@ -105,10 +105,12 @@ describe("OutboundService", () => {
     packRepo = {
       save: jest.fn(async (row) => ({ id: row.id ?? "pack-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
+      findOne: jest.fn().mockResolvedValue(null),
     };
     packItemRepo = {
       save: jest.fn(async (row) => row),
       create: jest.fn((row) => ({ ...row })),
+      find: jest.fn().mockResolvedValue([]),
     };
     containerRepo = {
       save: jest.fn(async (row) => ({ id: row.id ?? "cnt-1", ...row })),
@@ -507,7 +509,7 @@ describe("OutboundService", () => {
   });
 
   describe("pack", () => {
-    it("rejects when packed qty does not equal picked qty", async () => {
+    it("rejects when packed qty exceeds remaining picked qty", async () => {
       outboundRepo.findOne.mockResolvedValue(
         makeOutbound({
           status: NSOutbound.EOutboundStatus.PICKED,
@@ -536,9 +538,61 @@ describe("OutboundService", () => {
 
       await expect(
         service.pack("out-1", {
-          items: [{ outboundItemId: "item-1", quantity: 8 }],
+          items: [{ outboundItemId: "item-1", quantity: 11 }],
         }),
       ).rejects.toBeInstanceOf(BusinessException);
+    });
+
+    it("allows partial pack and stamps only packed allocation qty", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(
+          makeOutbound({
+            status: NSOutbound.EOutboundStatus.PICKED,
+            items: [
+              {
+                id: "item-1",
+                productId: "prod-1",
+                uomId: "uom-1",
+                requestedQuantity: 10,
+                allocatedQuantity: 10,
+                pickedQuantity: 10,
+                shippedQuantity: 0,
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.PACKED }),
+        );
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          inventoryId: "inv-stg",
+          quantity: 10,
+          status: NSOutbound.EAllocationStatus.PICKED,
+        },
+      ]);
+
+      await service.pack("out-1", {
+        items: [{ outboundItemId: "item-1", quantity: 8 }],
+      });
+
+      expect(inventoryService.assignToContainer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inventoryId: "inv-stg",
+          quantity: 8,
+        }),
+      );
+      expect(allocationRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ quantity: 2 }),
+      );
+      expect(packItemRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          outboundItemId: "item-1",
+          quantity: 8,
+        }),
+      );
     });
 
     it("creates container and stamps staging stock", async () => {
@@ -589,6 +643,96 @@ describe("OutboundService", () => {
         }),
       );
     });
+
+    it("returns detail without new container when fully packed", async () => {
+      outboundRepo.findOne.mockResolvedValue(
+        makeOutbound({
+          status: NSOutbound.EOutboundStatus.PACKED,
+          items: [
+            {
+              id: "item-1",
+              productId: "prod-1",
+              uomId: "uom-1",
+              requestedQuantity: 10,
+              allocatedQuantity: 10,
+              pickedQuantity: 10,
+              shippedQuantity: 0,
+            },
+          ],
+        }),
+      );
+      packRepo.findOne.mockResolvedValue({
+        id: "pack-1",
+        outboundId: "out-1",
+        packageCount: 1,
+      });
+      packItemRepo.find.mockResolvedValue([
+        { outboundItemId: "item-1", quantity: 10 },
+      ]);
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          inventoryId: "inv-cnt",
+          quantity: 10,
+          status: NSOutbound.EAllocationStatus.PICKED,
+        },
+      ]);
+
+      await service.pack("out-1");
+
+      expect(containerRepo.save).not.toHaveBeenCalled();
+    });
+
+    it("creates another container on second pack while status is PACKED", async () => {
+      outboundRepo.findOne
+        .mockResolvedValueOnce(
+          makeOutbound({
+            status: NSOutbound.EOutboundStatus.PACKED,
+            items: [
+              {
+                id: "item-1",
+                productId: "prod-1",
+                uomId: "uom-1",
+                requestedQuantity: 10,
+                allocatedQuantity: 10,
+                pickedQuantity: 10,
+                shippedQuantity: 0,
+              },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.PACKED }),
+        );
+      packRepo.findOne.mockResolvedValue({
+        id: "pack-1",
+        outboundId: "out-1",
+        packageCount: 1,
+      });
+      packItemRepo.find.mockResolvedValue([
+        { outboundItemId: "item-1", quantity: 8 },
+      ]);
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          inventoryId: "inv-stg",
+          quantity: 2,
+          status: NSOutbound.EAllocationStatus.PICKED,
+        },
+      ]);
+      containerRepo.count.mockResolvedValue(1);
+
+      await service.pack("out-1", {
+        items: [{ outboundItemId: "item-1", quantity: 2 }],
+      });
+
+      expect(containerRepo.save).toHaveBeenCalled();
+      expect(packRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ packageCount: 2 }),
+      );
+    });
   });
 
   describe("ship", () => {
@@ -600,6 +744,17 @@ describe("OutboundService", () => {
       await expect(service.ship("out-1")).rejects.toBeInstanceOf(
         BusinessException,
       );
+    });
+
+    it("returns detail idempotently when already SHIPPED", async () => {
+      outboundRepo.findOne.mockResolvedValue(
+        makeOutbound({ status: NSOutbound.EOutboundStatus.SHIPPED }),
+      );
+
+      await service.ship("out-1");
+
+      expect(shipmentRepo.save).not.toHaveBeenCalled();
+      expect(outboxService.enqueue).not.toHaveBeenCalled();
     });
 
     it("deducts container inventory and enqueues outbound.shipped", async () => {

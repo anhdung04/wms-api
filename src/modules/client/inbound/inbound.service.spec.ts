@@ -80,6 +80,7 @@ describe("InboundService", () => {
     };
     putawayTaskRepo = {
       findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
       save: jest.fn(async (row) => row),
       create: jest.fn((row) => ({ ...row })),
       count: jest.fn().mockResolvedValue(0),
@@ -207,6 +208,64 @@ describe("InboundService", () => {
         }),
       );
     });
+
+    it("requires discrepancyNote when receiving over planned qty", async () => {
+      inboundRepo.findOne.mockResolvedValue({
+        ...inboundBase,
+        status: NSInbound.EInboundStatus.RECEIVING,
+        items: [{ ...inboundBase.items[0], receivedQuantity: 0, plannedQuantity: 10 }],
+      });
+      locationRepo.findOne.mockResolvedValue({
+        id: "stg-1",
+        warehouseId: "wh-1",
+        locationType: NSLocation.ELocationType.STAGING,
+        status: NSLocation.EStatus.ACTIVE,
+      });
+      lpnRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.receiveLine("inb-1", {
+          inboundItemId: "item-1",
+          quantity: 11,
+          lpnNumber: "LPN-1",
+        }),
+      ).rejects.toBeInstanceOf(BusinessException);
+    });
+
+    it("accepts over-receive within tolerance when discrepancyNote provided", async () => {
+      const receiving = {
+        ...inboundBase,
+        status: NSInbound.EInboundStatus.RECEIVING,
+        items: [{ ...inboundBase.items[0], receivedQuantity: 0, plannedQuantity: 10 }],
+      };
+      inboundRepo.findOne
+        .mockResolvedValueOnce(receiving)
+        .mockResolvedValueOnce(receiving);
+      locationRepo.findOne.mockResolvedValue({
+        id: "stg-1",
+        warehouseId: "wh-1",
+        locationType: NSLocation.ELocationType.STAGING,
+        status: NSLocation.EStatus.ACTIVE,
+      });
+      lpnRepo.findOne.mockResolvedValue(null);
+      inboundItemRepo.find.mockResolvedValue([
+        { ...inboundBase.items[0], receivedQuantity: 11, plannedQuantity: 10 },
+      ]);
+
+      await service.receiveLine("inb-1", {
+        inboundItemId: "item-1",
+        quantity: 11,
+        lpnNumber: "LPN-1",
+        discrepancyNote: "Supplier shipped extra unit",
+      });
+
+      expect(inboundItemRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          receivedQuantity: 11,
+          discrepancyNote: "Supplier shipped extra unit",
+        }),
+      );
+    });
   });
 
   describe("confirmPutaway", () => {
@@ -318,6 +377,7 @@ describe("InboundService", () => {
         id: "task-1",
         inboundItemId: "item-1",
         fromLocationId: "stg-1",
+        quantity: 10,
         status: NSInbound.EPutawayTaskStatus.PENDING,
         qcStatus: NSInbound.EQcStatus.PENDING,
       });
@@ -354,6 +414,7 @@ describe("InboundService", () => {
         id: "task-1",
         inboundItemId: "item-1",
         fromLocationId: "stg-1",
+        quantity: 10,
         status: NSInbound.EPutawayTaskStatus.PENDING,
         qcStatus: NSInbound.EQcStatus.PENDING,
       });
@@ -379,6 +440,56 @@ describe("InboundService", () => {
         expect.objectContaining({
           qcStatus: NSInbound.EQcStatus.FAILED,
           status: NSInbound.EPutawayTaskStatus.CANCELLED,
+        }),
+      );
+    });
+
+    it("partial QC lines hold fail qty and keep pass qty on putaway task", async () => {
+      inboundRepo.findOne
+        .mockResolvedValueOnce({
+          ...inboundBase,
+          status: NSInbound.EInboundStatus.RECEIVED,
+        })
+        .mockResolvedValueOnce({
+          ...inboundBase,
+          status: NSInbound.EInboundStatus.RECEIVED,
+        });
+      putawayTaskRepo.findOne.mockResolvedValue({
+        id: "task-1",
+        inboundItemId: "item-1",
+        fromLocationId: "stg-1",
+        quantity: 10,
+        status: NSInbound.EPutawayTaskStatus.PENDING,
+        qcStatus: NSInbound.EQcStatus.PENDING,
+      });
+      inboundItemRepo.findOne.mockResolvedValue({
+        id: "item-1",
+        productId: "prod-1",
+      });
+      inventoryRepo.findOne
+        .mockResolvedValueOnce({ id: "inv-1", quantity: 10 })
+        .mockResolvedValueOnce({ id: "inv-1", quantity: 7 });
+
+      await service.qc("inb-1", {
+        lpnId: "lpn-1",
+        lines: [
+          { result: NSInbound.EQcResult.PASS, quantity: 7 },
+          { result: NSInbound.EQcResult.FAIL, quantity: 3, note: "damaged box" },
+        ],
+      });
+
+      expect(inventoryService.hold).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inventoryId: "inv-1",
+          quantity: 3,
+          targetStatus: NSInventory.EStatus.QA_HOLD,
+        }),
+      );
+      expect(putawayTaskRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quantity: 7,
+          qcStatus: NSInbound.EQcStatus.PASSED,
+          status: NSInbound.EPutawayTaskStatus.PENDING,
         }),
       );
     });

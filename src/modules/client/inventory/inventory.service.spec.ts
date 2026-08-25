@@ -128,6 +128,8 @@ describe("InventoryService", () => {
         expect.objectContaining({
           transactionType: NSInventory.ETransactionType.ADJUSTMENT,
           quantity: 10,
+          beforeQty: 0,
+          afterQty: 10,
         }),
       );
     });
@@ -284,6 +286,8 @@ describe("InventoryService", () => {
         expect.objectContaining({
           transactionType: NSInventory.ETransactionType.HOLD,
           quantity: 0,
+          beforeQty: 7,
+          afterQty: 7,
         }),
       );
     });

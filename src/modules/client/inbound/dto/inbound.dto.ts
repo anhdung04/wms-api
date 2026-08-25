@@ -127,6 +127,15 @@ export class ReceiveInboundLineDto {
   @IsOptional()
   @IsDateString()
   expiryDate?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Required when receive would exceed planned quantity (within tolerance)",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  discrepancyNote?: string;
 }
 
 export class ConfirmPutawayDto {
@@ -139,14 +148,46 @@ export class ConfirmPutawayDto {
   toLocationId: string;
 }
 
+export class QcInboundLineDto {
+  @ApiProperty({ enum: NSInbound.EQcResult })
+  @IsEnum(NSInbound.EQcResult)
+  result: NSInbound.EQcResult;
+
+  @ApiProperty({ example: 5 })
+  @IsInt()
+  @Min(1)
+  quantity: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
+}
+
 export class QcInboundDto {
   @ApiProperty()
   @IsUUID("4")
   lpnId: string;
 
-  @ApiProperty({ enum: NSInbound.EQcResult })
+  @ApiPropertyOptional({
+    enum: NSInbound.EQcResult,
+    description: "Legacy single-result QC for full LPN qty; omit when using lines",
+  })
+  @ValidateIf((dto: QcInboundDto) => !dto.lines?.length)
   @IsEnum(NSInbound.EQcResult)
-  result: NSInbound.EQcResult;
+  result?: NSInbound.EQcResult;
+
+  @ApiPropertyOptional({
+    type: [QcInboundLineDto],
+    description: "Partial QC: line quantities must sum to pending putaway task qty",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => QcInboundLineDto)
+  lines?: QcInboundLineDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

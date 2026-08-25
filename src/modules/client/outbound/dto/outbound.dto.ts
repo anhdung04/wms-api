@@ -168,7 +168,7 @@ export class PackOutboundDto {
   @ApiPropertyOptional({
     type: [PackOutboundItemDto],
     description:
-      "Omit to auto-build from PICKED allocations. Per-item totals must equal pickedQuantity; pack stamps staging stock onto a ship container",
+      "Omit to auto-pack remaining unpicked-to-container qty. Per call, totals must not exceed remaining picked qty; supports multiple containers per outbound",
   })
   @IsOptional()
   @IsArray()

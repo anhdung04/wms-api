@@ -5,6 +5,10 @@ import { In } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
 import {
+  maxReceivableQuantity,
+  INBOUND_OVER_RECEIVE_TOLERANCE_PERCENT,
+} from "~/common/constants/inbound-receive.policy";
+import {
   NSInbound,
   NSInventory,
   NSLocation,
@@ -318,6 +322,25 @@ export class InboundService {
     const item = inbound.items?.find((row) => row.id === dto.inboundItemId);
     if (!item) throw new BusinessException("Inbound item not found");
 
+    const newReceivedTotal = item.receivedQuantity + dto.quantity;
+    const maxAllowed = maxReceivableQuantity(item.plannedQuantity);
+    if (newReceivedTotal > maxAllowed) {
+      throw new BusinessException(
+        `Receive quantity exceeds planned + ${INBOUND_OVER_RECEIVE_TOLERANCE_PERCENT}% tolerance (max ${maxAllowed})`,
+      );
+    }
+    if (newReceivedTotal > item.plannedQuantity) {
+      const note = dto.discrepancyNote?.trim();
+      if (!note) {
+        throw new BusinessException(
+          "discrepancyNote is required when receiving over planned quantity",
+        );
+      }
+      item.discrepancyNote = item.discrepancyNote
+        ? `${item.discrepancyNote}\n${note}`
+        : note;
+    }
+
     const staging = await this.resolveStagingLocation(
       inbound.warehouseId,
       dto.stagingLocationId,
@@ -344,7 +367,7 @@ export class InboundService {
       notes: `INBOUND_RECEIVE:${inbound.id}`,
     });
 
-    item.receivedQuantity += dto.quantity;
+    item.receivedQuantity = newReceivedTotal;
     await this.inboundItemRepo.save(item);
 
     await this.putawayTaskRepo.save(
@@ -432,45 +455,105 @@ export class InboundService {
       throw new BusinessException("Staging inventory not found for LPN");
     }
 
-    task.qcNote = dto.note ?? null;
-
-    if (dto.result === NSInbound.EQcResult.PASS) {
-      task.qcStatus = NSInbound.EQcStatus.PASSED;
-      await this.putawayTaskRepo.save(task);
-    } else if (dto.result === NSInbound.EQcResult.FAIL) {
-      task.qcStatus = NSInbound.EQcStatus.FAILED;
-      task.status = NSInbound.EPutawayTaskStatus.CANCELLED;
-      await this.putawayTaskRepo.save(task);
-      await this.inventoryService.hold({
-        inventoryId: balance.id!,
-        targetStatus: NSInventory.EStatus.QA_HOLD,
-        reason: dto.note ?? `INBOUND_QC_FAIL:${inbound.id}`,
-      });
-    } else {
-      task.qcStatus = NSInbound.EQcStatus.DAMAGED;
-      task.status = NSInbound.EPutawayTaskStatus.CANCELLED;
-      await this.putawayTaskRepo.save(task);
-      await this.inventoryService.hold({
-        inventoryId: balance.id!,
-        targetStatus: NSInventory.EStatus.DAMAGED,
-        reason: dto.note ?? `INBOUND_QC_DAMAGE:${inbound.id}`,
-      });
+    const qcLines = this.resolveQcLines(dto, task.quantity);
+    const lineTotal = qcLines.reduce((sum, line) => sum + line.quantity, 0);
+    if (lineTotal !== task.quantity) {
+      throw new BusinessException(
+        `QC line quantities must sum to ${task.quantity}`,
+      );
     }
+
+    task.qcNote = dto.note ?? null;
+    let passQty = 0;
+    let goodInventoryId = balance.id!;
+
+    for (const line of qcLines) {
+      if (line.result === NSInbound.EQcResult.PASS) {
+        passQty += line.quantity;
+        continue;
+      }
+
+      const targetStatus =
+        line.result === NSInbound.EQcResult.FAIL
+          ? NSInventory.EStatus.QA_HOLD
+          : NSInventory.EStatus.DAMAGED;
+
+      await this.inventoryService.hold({
+        inventoryId: goodInventoryId,
+        targetStatus,
+        quantity: line.quantity,
+        reason:
+          line.note ??
+          dto.note ??
+          `INBOUND_QC_${line.result}:${inbound.id}`,
+      });
+
+      const refreshed = await this.inventoryRepo.findOne({
+        where: {
+          tenantId: clientSessionContext.tenantId,
+          warehouseId: inbound.warehouseId,
+          productId: inboundItem.productId,
+          lpnId: dto.lpnId,
+          locationId: task.fromLocationId,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+        } as any,
+      });
+      if (!refreshed && passQty === 0) {
+        goodInventoryId = "";
+        break;
+      }
+      if (refreshed) {
+        goodInventoryId = refreshed.id!;
+      }
+    }
+
+    if (passQty > 0) {
+      task.quantity = passQty;
+      task.qcStatus = NSInbound.EQcStatus.PASSED;
+      task.status = NSInbound.EPutawayTaskStatus.PENDING;
+      await this.putawayTaskRepo.save(task);
+    } else {
+      const allDamaged = qcLines.every(
+        (line) => line.result === NSInbound.EQcResult.DAMAGE,
+      );
+      task.qcStatus = allDamaged
+        ? NSInbound.EQcStatus.DAMAGED
+        : NSInbound.EQcStatus.FAILED;
+      task.status = NSInbound.EPutawayTaskStatus.CANCELLED;
+      await this.putawayTaskRepo.save(task);
+    }
+
+    const qcSummary = qcLines
+      .map((line) => `${line.result}:${line.quantity}`)
+      .join(",");
 
     await this.outboxService.enqueue({
       eventName: "inbound.checked",
-      idempotencyKey: `inbound.checked:${inbound.id}:${dto.lpnId}`,
+      idempotencyKey: `inbound.checked:${inbound.id}:${dto.lpnId}:${qcSummary}`,
       tenantId: inbound.tenantId,
       payload: {
         inboundId: inbound.id,
         lpnId: dto.lpnId,
-        result: dto.result,
+        lines: qcLines,
         warehouseId: inbound.warehouseId,
         tenantId: inbound.tenantId,
       },
     });
 
     return this.detail(id);
+  }
+
+  private resolveQcLines(
+    dto: QcInboundDto,
+    taskQuantity: number,
+  ): Array<{ result: NSInbound.EQcResult; quantity: number; note?: string }> {
+    if (dto.lines?.length) {
+      return dto.lines;
+    }
+    if (!dto.result) {
+      throw new BusinessException("QC result or lines are required");
+    }
+    return [{ result: dto.result, quantity: taskQuantity, note: dto.note }];
   }
 
   async suggestPutaway(id: string, lpnId: string) {

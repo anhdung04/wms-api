@@ -137,6 +137,7 @@ export class InventoryService {
       }
     }
 
+    const beforeQty = inventory.quantity;
     const nextQty = inventory.quantity + dto.delta;
     if (nextQty < 0) {
       throw new BusinessException("Inventory quantity cannot be negative");
@@ -152,6 +153,8 @@ export class InventoryService {
       lpnId: saved.lpnId,
       transactionType: NSInventory.ETransactionType.ADJUSTMENT,
       quantity: dto.delta,
+      beforeQty,
+      afterQty: nextQty,
       fromLocationId: dto.delta < 0 ? saved.locationId : null,
       toLocationId: dto.delta > 0 ? saved.locationId : null,
       notes: dto.notes,
@@ -186,6 +189,7 @@ export class InventoryService {
       throw new BusinessException("Source and target location must differ");
     }
 
+    const sourceBefore = source.quantity;
     source.quantity -= dto.quantity;
     await this.inventoryRepo.save(source);
 
@@ -201,6 +205,7 @@ export class InventoryService {
     };
 
     let target = await this.findBalance(grain, true);
+    const targetBefore = target?.quantity ?? 0;
     if (!target) {
       target = await this.createBalance(grain, dto.quantity);
     } else {
@@ -215,6 +220,8 @@ export class InventoryService {
       lpnId: source.lpnId,
       transactionType: NSInventory.ETransactionType.MOVEMENT,
       quantity: -dto.quantity,
+      beforeQty: sourceBefore,
+      afterQty: sourceBefore - dto.quantity,
       fromLocationId: source.locationId,
       toLocationId: toLocation.id,
       notes: dto.notes,
@@ -227,6 +234,8 @@ export class InventoryService {
       lpnId: target.lpnId,
       transactionType: NSInventory.ETransactionType.MOVEMENT,
       quantity: dto.quantity,
+      beforeQty: targetBefore,
+      afterQty: targetBefore + dto.quantity,
       fromLocationId: source.locationId,
       toLocationId: toLocation.id,
       notes: dto.notes,
@@ -264,6 +273,7 @@ export class InventoryService {
       throw new BusinessException("Pack quantity exceeds available stock");
     }
 
+    const sourceBefore = source.quantity;
     source.quantity -= dto.quantity;
     await this.inventoryRepo.save(source);
 
@@ -279,6 +289,7 @@ export class InventoryService {
     };
 
     let target = await this.findBalance(grain, true);
+    const targetBefore = target?.quantity ?? 0;
     if (!target) {
       target = await this.createBalance(grain, dto.quantity);
     } else {
@@ -293,6 +304,8 @@ export class InventoryService {
       lpnId: source.lpnId,
       transactionType: NSInventory.ETransactionType.PACK,
       quantity: -dto.quantity,
+      beforeQty: sourceBefore,
+      afterQty: sourceBefore - dto.quantity,
       fromLocationId: source.locationId,
       toLocationId: source.locationId,
       notes: dto.notes ?? null,
@@ -304,6 +317,8 @@ export class InventoryService {
       lpnId: target.lpnId,
       transactionType: NSInventory.ETransactionType.PACK,
       quantity: dto.quantity,
+      beforeQty: targetBefore,
+      afterQty: targetBefore + dto.quantity,
       fromLocationId: source.locationId,
       toLocationId: source.locationId,
       notes: dto.notes ?? null,
@@ -323,14 +338,28 @@ export class InventoryService {
         ? NSInventory.EStatus.DAMAGED
         : NSInventory.EStatus.QA_HOLD;
 
+    const holdQty = dto.quantity ?? inventory.quantity;
+    if (!Number.isInteger(holdQty) || holdQty < 1) {
+      throw new BusinessException("Hold quantity must be a positive integer");
+    }
+    if (holdQty > inventory.quantity) {
+      throw new BusinessException("Hold quantity exceeds available stock");
+    }
+
     const reserved = await this.reservedQty(inventory.id!);
-    if (reserved > 0 && reserved >= inventory.quantity) {
+    const unreserved = inventory.quantity - reserved;
+    if (unreserved <= 0) {
       throw new BusinessException(
-        "Cannot hold inventory with outstanding ALLOCATED quantity",
+        "Cannot hold quantity with outstanding ALLOCATED reservations",
+      );
+    }
+    if (holdQty < inventory.quantity && holdQty > unreserved) {
+      throw new BusinessException(
+        "Cannot hold quantity with outstanding ALLOCATED reservations",
       );
     }
 
-    if (reserved > 0) {
+    if (holdQty === inventory.quantity && reserved > 0) {
       const unreserved = inventory.quantity - reserved;
       inventory.quantity = reserved;
       await this.inventoryRepo.save(inventory);
@@ -347,6 +376,7 @@ export class InventoryService {
       };
 
       let holdRow = await this.findBalance(holdGrain, true);
+      const holdBefore = holdRow?.quantity ?? 0;
       if (!holdRow) {
         holdRow = await this.createBalance(holdGrain, unreserved);
       } else {
@@ -361,6 +391,59 @@ export class InventoryService {
         lpnId: holdRow.lpnId,
         transactionType: NSInventory.ETransactionType.HOLD,
         quantity: unreserved,
+        beforeQty: holdBefore,
+        afterQty: holdBefore + unreserved,
+        notes: dto.reason,
+      });
+
+      return holdRow;
+    }
+
+    if (holdQty < inventory.quantity) {
+      const sourceBefore = inventory.quantity;
+      inventory.quantity -= holdQty;
+      await this.inventoryRepo.save(inventory);
+
+      const holdGrain: BalanceGrain = {
+        productId: inventory.productId,
+        locationId: inventory.locationId,
+        warehouseId: inventory.warehouseId,
+        lpnId: inventory.lpnId ?? null,
+        containerId: inventory.containerId ?? null,
+        inventoryStatus: target,
+        batchNumber: inventory.batchNumber ?? null,
+        expiryDate: inventory.expiryDate ?? null,
+      };
+
+      let holdRow = await this.findBalance(holdGrain, true);
+      const holdBefore = holdRow?.quantity ?? 0;
+      if (!holdRow) {
+        holdRow = await this.createBalance(holdGrain, holdQty);
+      } else {
+        holdRow.quantity += holdQty;
+        holdRow = await this.inventoryRepo.save(holdRow);
+      }
+
+      await this.writeLedger({
+        warehouseId: inventory.warehouseId,
+        productId: inventory.productId,
+        inventoryId: inventory.id,
+        lpnId: inventory.lpnId,
+        transactionType: NSInventory.ETransactionType.HOLD,
+        quantity: -holdQty,
+        beforeQty: sourceBefore,
+        afterQty: sourceBefore - holdQty,
+        notes: dto.reason,
+      });
+      await this.writeLedger({
+        warehouseId: holdRow.warehouseId,
+        productId: holdRow.productId,
+        inventoryId: holdRow.id,
+        lpnId: holdRow.lpnId,
+        transactionType: NSInventory.ETransactionType.HOLD,
+        quantity: holdQty,
+        beforeQty: holdBefore,
+        afterQty: holdBefore + holdQty,
         notes: dto.reason,
       });
 
@@ -377,6 +460,8 @@ export class InventoryService {
       lpnId: saved.lpnId,
       transactionType: NSInventory.ETransactionType.HOLD,
       quantity: 0,
+      beforeQty: saved.quantity,
+      afterQty: saved.quantity,
       notes: dto.reason,
     });
 
@@ -408,6 +493,7 @@ export class InventoryService {
 
     const existingGood = await this.findBalance(goodGrain, true);
     if (existingGood && existingGood.id !== inventory.id) {
+      const goodBefore = existingGood.quantity;
       existingGood.quantity += inventory.quantity;
       await this.inventoryRepo.save(existingGood);
 
@@ -418,6 +504,8 @@ export class InventoryService {
         lpnId: inventory.lpnId,
         transactionType: NSInventory.ETransactionType.RELEASE,
         quantity: inventory.quantity,
+        beforeQty: goodBefore,
+        afterQty: goodBefore + inventory.quantity,
         notes: dto.notes,
       });
 
@@ -436,6 +524,8 @@ export class InventoryService {
       lpnId: saved.lpnId,
       transactionType: NSInventory.ETransactionType.RELEASE,
       quantity: 0,
+      beforeQty: saved.quantity,
+      afterQty: saved.quantity,
       notes: dto.notes,
     });
 
@@ -549,16 +639,41 @@ export class InventoryService {
     lpnId?: string | null;
     transactionType: NSInventory.ETransactionType;
     quantity: number;
+    beforeQty?: number | null;
+    afterQty?: number | null;
     fromLocationId?: string | null;
     toLocationId?: string | null;
     notes?: string | null;
+    referenceType?: string | null;
+    referenceId?: string | null;
   }) {
     const tenantId = clientSessionContext.tenantId;
+    const parsed = this.parseReference(data.notes);
     return this.txnRepo.save(
       this.txnRepo.create({
         tenantId,
         ...data,
+        referenceType: data.referenceType ?? parsed.referenceType ?? null,
+        referenceId: data.referenceId ?? parsed.referenceId ?? null,
       }),
     );
+  }
+
+  private parseReference(notes?: string | null): {
+    referenceType?: string;
+    referenceId?: string;
+  } {
+    if (!notes) return {};
+    const match = notes.match(/^([A-Z_]+):(.+)$/);
+    if (!match) return {};
+    const referenceType = match[1];
+    const referenceId = match[2];
+    const uuidLike =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        referenceId,
+      )
+        ? referenceId
+        : undefined;
+    return { referenceType, referenceId: uuidLike };
   }
 }

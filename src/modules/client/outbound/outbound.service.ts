@@ -510,20 +510,48 @@ export class OutboundService {
   @Transactional()
   async pack(id: string, dto: PackOutboundDto = {}) {
     const outbound = await this.findOutboundOrFail(id, { items: true });
-    if (outbound.status !== NSOutbound.EOutboundStatus.PICKED) {
+
+    if (
+      outbound.status === NSOutbound.EOutboundStatus.SHIPPED ||
+      outbound.status === NSOutbound.EOutboundStatus.COMPLETED
+    ) {
+      return this.detail(id);
+    }
+
+    if (
+      outbound.status !== NSOutbound.EOutboundStatus.PICKED &&
+      outbound.status !== NSOutbound.EOutboundStatus.PACKED
+    ) {
       throw new BusinessException(`Cannot pack in status ${outbound.status}`);
     }
 
     const tenantId = clientSessionContext.tenantId;
-    const pack = await this.packRepo.save(
-      this.packRepo.create({
-        tenantId,
-        outboundId: outbound.id,
-        status: NSOutbound.EPackStatus.COMPLETED,
-        packageCount: dto.packageCount ?? 1,
-        packedAt: new Date(),
-      }),
-    );
+
+    let pack = await this.packRepo.findOne({
+      where: { tenantId, outboundId: outbound.id },
+    });
+    if (!pack) {
+      pack = await this.packRepo.save(
+        this.packRepo.create({
+          tenantId,
+          outboundId: outbound.id,
+          status: NSOutbound.EPackStatus.COMPLETED,
+          packageCount: 0,
+          packedAt: new Date(),
+        }),
+      );
+    }
+
+    const existingPackItems = await this.packItemRepo.find({
+      where: { tenantId, packId: pack.id },
+    });
+    const alreadyPackedByItem = new Map<string, number>();
+    for (const row of existingPackItems) {
+      alreadyPackedByItem.set(
+        row.outboundItemId,
+        (alreadyPackedByItem.get(row.outboundItemId) ?? 0) + row.quantity,
+      );
+    }
 
     const pickedAllocations = await this.allocationRepo.find({
       where: {
@@ -539,11 +567,13 @@ export class OutboundService {
     let lines = dto.items;
     if (!lines?.length) {
       const byItem = new Map<string, number>();
-      for (const row of pickedAllocations) {
-        byItem.set(
-          row.outboundItemId,
-          (byItem.get(row.outboundItemId) ?? 0) + row.quantity,
-        );
+      for (const item of outbound.items ?? []) {
+        if (!item.id || item.pickedQuantity <= 0) continue;
+        const remaining =
+          item.pickedQuantity - (alreadyPackedByItem.get(item.id) ?? 0);
+        if (remaining > 0) {
+          byItem.set(item.id, remaining);
+        }
       }
       lines = [...byItem.entries()].map(([outboundItemId, quantity]) => ({
         outboundItemId,
@@ -552,12 +582,19 @@ export class OutboundService {
     }
 
     if (!lines.length) {
-      throw new BusinessException("No pack contents to record");
+      return this.detail(id);
     }
 
-    this.assertPackLinesMatchPicked(outbound.items ?? [], lines);
+    this.assertPackLinesWithinRemaining(
+      outbound.items ?? [],
+      lines,
+      alreadyPackedByItem,
+    );
 
-    const barcode = `CNT-${outbound.referenceNumber}-${Date.now().toString(36).toUpperCase()}`;
+    const containerCount = await this.containerRepo.count({
+      where: { tenantId, outboundId: outbound.id },
+    });
+    const barcode = `CNT-${outbound.referenceNumber}-${outbound.id!.slice(0, 8).toUpperCase()}-${String(containerCount + 1).padStart(2, "0")}`;
     const container = await this.containerRepo.save(
       this.containerRepo.create({
         tenantId,
@@ -587,19 +624,21 @@ export class OutboundService {
       );
     }
 
-    for (const allocation of pickedAllocations) {
-      const { target } = await this.inventoryService.assignToContainer({
-        inventoryId: allocation.inventoryId,
-        containerId: container.id!,
-        quantity: allocation.quantity,
-        notes: `OUTBOUND_PACK:${outbound.id}`,
-      });
-      allocation.inventoryId = target.id!;
-      await this.allocationRepo.save(allocation);
+    await this.stampPackAllocations(
+      pickedAllocations,
+      lines,
+      container.id!,
+      outbound.id!,
+    );
+
+    pack.packageCount = (pack.packageCount ?? 0) + 1;
+    await this.packRepo.save(pack);
+
+    if (outbound.status === NSOutbound.EOutboundStatus.PICKED) {
+      outbound.status = NSOutbound.EOutboundStatus.PACKED;
+      await this.outboundRepo.save(outbound);
     }
 
-    outbound.status = NSOutbound.EOutboundStatus.PACKED;
-    await this.outboundRepo.save(outbound);
     return this.detail(id);
   }
 
@@ -607,11 +646,37 @@ export class OutboundService {
   @Transactional()
   async ship(id: string, dto: ShipOutboundDto = {}) {
     const outbound = await this.findOutboundOrFail(id);
-    if (outbound.status !== NSOutbound.EOutboundStatus.PACKED) {
-      throw new BusinessException(`Cannot ship in status ${outbound.status}`);
+
+    if (
+      outbound.status === NSOutbound.EOutboundStatus.SHIPPED ||
+      outbound.status === NSOutbound.EOutboundStatus.COMPLETED
+    ) {
+      return this.detail(id);
     }
 
     const tenantId = clientSessionContext.tenantId;
+
+    if (dto.containerIds?.length) {
+      const requested = await this.containerRepo.find({
+        where: {
+          tenantId,
+          outboundId: outbound.id,
+          id: In(dto.containerIds),
+        },
+      });
+      const allShipped =
+        requested.length === dto.containerIds.length &&
+        requested.every(
+          (row) => row.status === NSOutbound.EContainerStatus.SHIPPED,
+        );
+      if (allShipped) {
+        return this.detail(id);
+      }
+    }
+
+    if (outbound.status !== NSOutbound.EOutboundStatus.PACKED) {
+      throw new BusinessException(`Cannot ship in status ${outbound.status}`);
+    }
 
     if (dto.carrierId) {
       const carrier = await this.carrierRepo.findOne({
@@ -801,25 +866,26 @@ export class OutboundService {
     return this.outboundRepo.save(outbound);
   }
 
-  private assertPackLinesMatchPicked(
+  private assertPackLinesWithinRemaining(
     items: Array<{ id?: string; pickedQuantity: number }>,
     lines: Array<{ outboundItemId: string; quantity: number }>,
+    alreadyPackedByItem: Map<string, number>,
   ) {
-    const packedByItem = new Map<string, number>();
+    const packedThisCall = new Map<string, number>();
     for (const line of lines) {
       if (line.quantity < 1) {
         throw new BusinessException("Pack line quantity must be >= 1");
       }
-      packedByItem.set(
+      packedThisCall.set(
         line.outboundItemId,
-        (packedByItem.get(line.outboundItemId) ?? 0) + line.quantity,
+        (packedThisCall.get(line.outboundItemId) ?? 0) + line.quantity,
       );
     }
 
     const itemIds = new Set(
       items.map((row) => row.id).filter((id): id is string => !!id),
     );
-    for (const outboundItemId of packedByItem.keys()) {
+    for (const outboundItemId of packedThisCall.keys()) {
       if (!itemIds.has(outboundItemId)) {
         throw new BusinessException(
           `Outbound item not found: ${outboundItemId}`,
@@ -829,20 +895,59 @@ export class OutboundService {
 
     for (const item of items) {
       if (!item.id) continue;
-      const packed = packedByItem.get(item.id) ?? 0;
+      const packedNow = packedThisCall.get(item.id) ?? 0;
+      const packedBefore = alreadyPackedByItem.get(item.id) ?? 0;
       if (item.pickedQuantity <= 0) {
-        if (packed > 0) {
+        if (packedNow > 0) {
           throw new BusinessException(
             `Cannot pack item ${item.id}: nothing picked`,
           );
         }
         continue;
       }
-      if (packed !== item.pickedQuantity) {
+      const remaining = item.pickedQuantity - packedBefore;
+      if (packedNow > remaining) {
         throw new BusinessException(
-          `Pack qty must equal picked qty for item ${item.id} (packed ${packed}, picked ${item.pickedQuantity})`,
+          `Pack qty exceeds remaining picked qty for item ${item.id} (packing ${packedNow}, remaining ${remaining})`,
         );
       }
+    }
+  }
+
+  private async stampPackAllocations(
+    pickedAllocations: Array<{
+      id?: string;
+      outboundItemId: string;
+      inventoryId: string;
+      quantity: number;
+    }>,
+    lines: Array<{ outboundItemId: string; quantity: number }>,
+    containerId: string,
+    outboundId: string,
+  ) {
+    const needByItem = new Map(
+      lines.map((line) => [line.outboundItemId, line.quantity]),
+    );
+
+    for (const allocation of pickedAllocations) {
+      let need = needByItem.get(allocation.outboundItemId) ?? 0;
+      if (need <= 0) continue;
+
+      const packQty = Math.min(need, allocation.quantity);
+      const { target } = await this.inventoryService.assignToContainer({
+        inventoryId: allocation.inventoryId,
+        containerId,
+        quantity: packQty,
+        notes: `OUTBOUND_PACK:${outboundId}`,
+      });
+
+      if (packQty === allocation.quantity) {
+        allocation.inventoryId = target.id!;
+      } else {
+        allocation.quantity -= packQty;
+      }
+      await this.allocationRepo.save(allocation);
+      needByItem.set(allocation.outboundItemId, need - packQty);
     }
   }
 
