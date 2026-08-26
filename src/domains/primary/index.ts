@@ -90,3 +90,7 @@ export * from "./cycle-count-session/cycle-count-session.entity";
 export * from "./cycle-count-session/cycle-count-session.repo";
 export * from "./cycle-count-detail/cycle-count-detail.entity";
 export * from "./cycle-count-detail/cycle-count-detail.repo";
+export * from "./storage-snapshot/storage-snapshot.entity";
+export * from "./storage-snapshot/storage-snapshot.repo";
+export * from "./api-request-log/api-request-log.entity";
+export * from "./api-request-log/api-request-log.repo";

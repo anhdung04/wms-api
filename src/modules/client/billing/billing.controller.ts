@@ -67,6 +67,16 @@ export class BillingController {
     return this.billingService.createPayment(dto);
   }
 
+  @DefGet("contracts/:id/ads")
+  @RequirePermissions([PERMISSION_CODES.BILLING.VIEW])
+  contractAds(@Param("id") id: string, @Query("days") days?: string) {
+    const parsed = days ? Number(days) : 30;
+    return this.billingService.getAverageDailyStorage(
+      id,
+      Number.isFinite(parsed) && parsed > 0 ? parsed : 30,
+    );
+  }
+
   @DefPost("snapshots/run")
   @RequirePermissions([PERMISSION_CODES.BILLING.CONTRACT_MANAGE])
   runSnapshot(@Query("contractId") contractId?: string) {

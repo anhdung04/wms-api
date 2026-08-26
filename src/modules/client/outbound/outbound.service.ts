@@ -44,6 +44,7 @@ import {
   ListOutboundDto,
   PackOutboundDto,
   ShipOutboundDto,
+  ReverseShipContainerDto,
 } from "./dto";
 
 @Injectable()
@@ -832,6 +833,162 @@ export class OutboundService {
     return this.detail(id);
   }
 
+  /**
+   * Return-to-stock: reverse a SHIPPED container back to staging inventory.
+   * Used for carrier reject / post-ship cancellation of a single container.
+   */
+  @Transactional()
+  async reverseShipContainer(
+    containerId: string,
+    dto: ReverseShipContainerDto = {},
+  ) {
+    const tenantId = clientSessionContext.tenantId;
+    const container = await this.containerRepo.findOne({
+      where: { id: containerId, tenantId },
+    });
+    if (!container) throw new BusinessException("Container not found");
+    assertWarehouseAccess(container.warehouseId);
+
+    if (container.status !== NSOutbound.EContainerStatus.SHIPPED) {
+      throw new BusinessException(
+        `Cannot reverse ship for container in status ${container.status}`,
+      );
+    }
+    if (!container.shipmentId || !container.outboundId) {
+      throw new BusinessException("Container has no shipment to reverse");
+    }
+
+    const outbound = await this.findOutboundOrFail(container.outboundId);
+    const shipment = await this.shipmentRepo.findOne({
+      where: { id: container.shipmentId, tenantId },
+    });
+    if (!shipment) throw new BusinessException("Shipment not found");
+
+    const stagingLocation = await this.resolveStagingLocation(
+      outbound.warehouseId,
+      dto.returnLocationId,
+    );
+
+    const packItems = await this.packItemRepo.find({
+      where: { tenantId, containerId: container.id },
+    });
+    if (packItems.length === 0) {
+      throw new BusinessException("No pack lines found for container");
+    }
+
+    const stagingInventoryByItem = new Map<string, string>();
+    let restoredQuantity = 0;
+
+    for (const line of packItems) {
+      const saved = await this.inventoryService.adjust({
+        productId: line.productId,
+        locationId: stagingLocation.id!,
+        delta: line.quantity,
+        batchNumber: line.batchNumber ?? undefined,
+        expiryDate: line.expiryDate ?? undefined,
+        notes: `OUTBOUND_REVERSE:${outbound.id}:${container.id}`,
+      });
+      stagingInventoryByItem.set(line.outboundItemId, saved.id!);
+      restoredQuantity += line.quantity;
+    }
+
+    const shippedAllocations = await this.allocationRepo.find({
+      where: {
+        tenantId,
+        outboundId: outbound.id,
+        status: NSOutbound.EAllocationStatus.SHIPPED,
+      },
+    });
+
+    for (const line of packItems) {
+      let remaining = line.quantity;
+      const candidates = shippedAllocations.filter(
+        (row) => row.outboundItemId === line.outboundItemId,
+      );
+      for (const allocation of candidates) {
+        if (remaining <= 0) break;
+        const revertQty = Math.min(remaining, allocation.quantity);
+        allocation.status = NSOutbound.EAllocationStatus.PICKED;
+        allocation.inventoryId =
+          stagingInventoryByItem.get(line.outboundItemId) ??
+          allocation.inventoryId;
+        await this.allocationRepo.save(allocation);
+        remaining -= revertQty;
+      }
+    }
+
+    for (const line of packItems) {
+      const item = await this.outboundItemRepo.findOne({
+        where: { id: line.outboundItemId, tenantId },
+      });
+      if (item) {
+        item.shippedQuantity = Math.max(0, item.shippedQuantity - line.quantity);
+        await this.outboundItemRepo.save(item);
+      }
+    }
+
+    container.status = NSOutbound.EContainerStatus.ACTIVE;
+    container.shipmentId = null;
+    await this.containerRepo.save(container);
+
+    const otherShippedOnShipment = await this.containerRepo.count({
+      where: {
+        tenantId,
+        shipmentId: shipment.id,
+        status: NSOutbound.EContainerStatus.SHIPPED,
+      },
+    });
+    if (otherShippedOnShipment === 0) {
+      shipment.status = NSOutbound.EShipmentStatus.CANCELLED;
+      await this.shipmentRepo.save(shipment);
+    }
+
+    const activeCount = await this.containerRepo.count({
+      where: {
+        tenantId,
+        outboundId: outbound.id,
+        status: NSOutbound.EContainerStatus.ACTIVE,
+      },
+    });
+    const shippedCount = await this.containerRepo.count({
+      where: {
+        tenantId,
+        outboundId: outbound.id,
+        status: NSOutbound.EContainerStatus.SHIPPED,
+      },
+    });
+
+    if (activeCount > 0) {
+      outbound.status = NSOutbound.EOutboundStatus.PACKED;
+    } else if (shippedCount > 0) {
+      outbound.status = NSOutbound.EOutboundStatus.SHIPPED;
+    } else {
+      outbound.status = NSOutbound.EOutboundStatus.PACKED;
+    }
+    if (shippedCount === 0) {
+      outbound.shippedDate = null;
+    }
+    await this.outboundRepo.save(outbound);
+
+    await this.outboxService.enqueue({
+      eventName: "outbound.reversed",
+      idempotencyKey: `outbound.reversed:${container.id}:${shipment.id}`,
+      tenantId: outbound.tenantId,
+      payload: {
+        outboundId: outbound.id,
+        containerId: container.id,
+        shipmentId: shipment.id,
+        warehouseId: outbound.warehouseId,
+        tenantId: outbound.tenantId,
+        restoredQuantity,
+        reason: dto.reason ?? null,
+        returnLocationId: stagingLocation.id,
+      },
+    });
+
+    return this.detail(outbound.id!);
+  }
+
   @Transactional()
   async cancel(id: string) {
     const outbound = await this.findOutboundOrFail(id, { items: true });
@@ -942,7 +1099,7 @@ export class OutboundService {
     );
 
     for (const allocation of pickedAllocations) {
-      let need = needByItem.get(allocation.outboundItemId) ?? 0;
+      const need = needByItem.get(allocation.outboundItemId) ?? 0;
       if (need <= 0) continue;
 
       const packQty = Math.min(need, allocation.quantity);

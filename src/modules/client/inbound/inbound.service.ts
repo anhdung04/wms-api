@@ -619,6 +619,10 @@ export class InboundService {
     }
 
     const ranked = locations
+      .filter((loc) => {
+        if (loc.maxPallets == null) return true;
+        return loc.currentPallets < loc.maxPallets;
+      })
       .map((loc) => {
         const qty = occupancy.get(loc.id) ?? 0;
         const affinity = sameProduct.has(loc.id);
@@ -687,6 +691,14 @@ export class InboundService {
     if (toLocation.locationType !== NSLocation.ELocationType.STORAGE) {
       throw new BusinessException("Putaway target must be a STORAGE location");
     }
+    if (
+      toLocation.maxPallets != null &&
+      toLocation.currentPallets >= toLocation.maxPallets
+    ) {
+      throw new BusinessException(
+        `Location ${toLocation.code} is at pallet capacity (${toLocation.maxPallets})`,
+      );
+    }
 
     const inboundItem = await this.inboundItemRepo.findOne({
       where: {
@@ -716,6 +728,11 @@ export class InboundService {
       quantity: task.quantity,
       notes: `INBOUND_PUTAWAY:${inbound.id}`,
     });
+
+    if (toLocation.maxPallets != null) {
+      toLocation.currentPallets += 1;
+      await this.locationRepo.save(toLocation);
+    }
 
     const lpn = await this.lpnRepo.findOne({
       where: { id: dto.lpnId, tenantId: clientSessionContext.tenantId },

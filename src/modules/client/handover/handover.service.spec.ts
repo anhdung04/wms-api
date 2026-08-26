@@ -31,7 +31,10 @@ describe("HandoverService", () => {
   let detailRepo: Record<string, jest.Mock>;
   let containerRepo: Record<string, jest.Mock>;
   let shipmentRepo: Record<string, jest.Mock>;
-  let outboundService: { ship: jest.Mock };
+  let outboundService: {
+    ship: jest.Mock;
+    reverseShipContainer: jest.Mock;
+  };
   let outboxService: { enqueue: jest.Mock };
 
   beforeEach(async () => {
@@ -49,7 +52,10 @@ describe("HandoverService", () => {
     };
     containerRepo = { findOne: jest.fn() };
     shipmentRepo = { findOne: jest.fn() };
-    outboundService = { ship: jest.fn().mockResolvedValue({}) };
+    outboundService = {
+      ship: jest.fn().mockResolvedValue({}),
+      reverseShipContainer: jest.fn().mockResolvedValue({ id: "out-1" }),
+    };
     outboxService = { enqueue: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -184,6 +190,63 @@ describe("HandoverService", () => {
       await expect(
         service.scanContainer("sess-1", { barcode: "NOPE" }),
       ).rejects.toBeInstanceOf(BusinessException);
+    });
+  });
+
+  describe("rejectContainer", () => {
+    it("reverse-ships container and marks handover detail rejected", async () => {
+      sessionRepo.findOne
+        .mockResolvedValueOnce({
+          id: "sess-1",
+          warehouseId: "wh-1",
+          status: NSOutbound.EHandoverStatus.IN_PROGRESS,
+        })
+        .mockResolvedValueOnce({
+          id: "sess-1",
+          warehouseId: "wh-1",
+          status: NSOutbound.EHandoverStatus.IN_PROGRESS,
+        });
+      containerRepo.findOne.mockResolvedValue({
+        id: "cnt-1",
+        warehouseId: "wh-1",
+        outboundId: "out-1",
+      });
+      detailRepo.findOne.mockResolvedValue({
+        id: "det-1",
+        sessionId: "sess-1",
+        containerId: "cnt-1",
+        rejectedAt: null,
+      });
+      detailRepo.find.mockResolvedValue([
+        {
+          id: "det-1",
+          sessionId: "sess-1",
+          containerId: "cnt-1",
+          rejectedAt: new Date(),
+          rejectReason: "Damaged",
+        },
+      ]);
+
+      await service.rejectContainer("sess-1", {
+        containerId: "cnt-1",
+        reason: "Damaged",
+      });
+
+      expect(outboundService.reverseShipContainer).toHaveBeenCalledWith(
+        "cnt-1",
+        expect.objectContaining({ reason: "Damaged" }),
+      );
+      expect(detailRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rejectedAt: expect.any(Date),
+          rejectReason: "Damaged",
+        }),
+      );
+      expect(outboxService.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventName: "handover.carrier_rejected",
+        }),
+      );
     });
   });
 });

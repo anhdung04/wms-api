@@ -43,3 +43,20 @@ export class ScanHandoverContainerDto {
   @MaxLength(100)
   awbNumber?: string;
 }
+
+export class RejectHandoverContainerDto {
+  @ApiProperty()
+  @IsUUID("4")
+  containerId: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID("4")
+  returnLocationId?: string;
+
+  @ApiPropertyOptional({ example: "Carrier rejected — damaged carton" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}

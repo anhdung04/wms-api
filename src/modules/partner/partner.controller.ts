@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Query, UseGuards, UseInterceptors } from "@nestjs/common";
 import { ApiHeader, ApiSecurity, ApiTags } from "@nestjs/swagger";
 import { NSApiKey } from "~/common/enums";
 import {
@@ -11,11 +11,13 @@ import {
   PartnerInventoryQueryDto,
 } from "./dto";
 import { PartnerService } from "./partner.service";
+import { PartnerApiAuditInterceptor } from "./partner-api-audit.interceptor";
 
 @ApiTags("Partner API v1")
 @ApiSecurity("api-key")
 @ApiHeader({ name: "X-Api-Key", required: true })
 @UseGuards(ApiKeyGuard)
+@UseInterceptors(PartnerApiAuditInterceptor)
 @Controller("v1")
 export class PartnerController {
   constructor(private readonly partnerService: PartnerService) {}

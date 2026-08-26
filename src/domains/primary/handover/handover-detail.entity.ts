@@ -32,6 +32,14 @@ export class HandoverDetailEntity extends PrimaryBaseEntity {
   @Column({ type: "varchar", length: 100, nullable: true })
   awbNumber?: string | null;
 
+  @ApiPropertyOptional()
+  @Column({ type: "timestamptz", nullable: true })
+  rejectedAt?: Date | null;
+
+  @ApiPropertyOptional()
+  @Column({ type: "varchar", length: 500, nullable: true })
+  rejectReason?: string | null;
+
   @ManyToOne(() => HandoverSessionEntity, { onDelete: "CASCADE" })
   @JoinColumn({ name: "sessionId" })
   session: HandoverSessionEntity;

@@ -10,6 +10,7 @@ import {
   ListOutboundDto,
   PackOutboundDto,
   ShipOutboundDto,
+  ReverseShipContainerDto,
 } from "./dto";
 import { OutboundService } from "./outbound.service";
 
@@ -59,6 +60,15 @@ export class OutboundController {
   @RequirePermissions([PERMISSION_CODES.OUTBOUND.SHIP])
   ship(@Param("id") id: string, @Body() dto: ShipOutboundDto) {
     return this.outboundService.ship(id, dto ?? {});
+  }
+
+  @DefPost("containers/:containerId/reverse-ship")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.REVERSE])
+  reverseShipContainer(
+    @Param("containerId") containerId: string,
+    @Body() dto: ReverseShipContainerDto,
+  ) {
+    return this.outboundService.reverseShipContainer(containerId, dto ?? {});
   }
 
   @DefPost(":id/cancel")

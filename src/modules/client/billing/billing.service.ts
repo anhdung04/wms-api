@@ -11,9 +11,11 @@ import {
   InventoryRepo,
   InvoiceRepo,
   PaymentRepo,
+  StorageSnapshotRepo,
   WarehouseRepo,
 } from "~/domains/primary";
 import { ContractEntity } from "~/domains/primary/contract/contract.entity";
+import { InventoryEntity } from "~/domains/primary/inventory/inventory.entity";
 import { clientSessionContext } from "../client-session.context";
 import {
   applyWarehouseScopeToWhere,
@@ -41,6 +43,8 @@ export class BillingService {
     @InjectRepo(CustomerRepo) private readonly customerRepo: CustomerRepo,
     @InjectRepo(WarehouseRepo) private readonly warehouseRepo: WarehouseRepo,
     @InjectRepo(InventoryRepo) private readonly inventoryRepo: InventoryRepo,
+    @InjectRepo(StorageSnapshotRepo)
+    private readonly storageSnapshotRepo: StorageSnapshotRepo,
   ) {}
 
   async listContracts(params: ListContractDto) {
@@ -359,10 +363,109 @@ export class BillingService {
           note: `Snapshot qty=${quantity}`,
         }),
       );
+      await this.upsertProductSnapshots(contract, snapshotAt, balances);
       created.push(event);
     }
 
     return { count: created.length, events: created };
+  }
+
+  /**
+   * Average Daily Storage (ADS): mean of daily total quantity from product-grain snapshots.
+   */
+  async getAverageDailyStorage(contractId: string, days = 30) {
+    const contract = await this.findContractOrFail(contractId);
+    const end = this.utcMidnight(new Date());
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - Math.max(1, days) + 1);
+
+    const periodStart = start.toISOString().slice(0, 10);
+    const periodEnd = end.toISOString().slice(0, 10);
+
+    const dailyTotals = await this.storageSnapshotRepo
+      .createQueryBuilder("s")
+      .select("s.snapshotDate", "snapshotDate")
+      .addSelect("SUM(s.quantity)", "dailyQty")
+      .where("s.tenantId = :tenantId", { tenantId: contract.tenantId })
+      .andWhere("s.warehouseId = :warehouseId", {
+        warehouseId: contract.warehouseId,
+      })
+      .andWhere("s.customerId = :customerId", {
+        customerId: contract.customerId,
+      })
+      .andWhere("s.snapshotDate >= :periodStart", { periodStart })
+      .andWhere("s.snapshotDate <= :periodEnd", { periodEnd })
+      .groupBy("s.snapshotDate")
+      .orderBy("s.snapshotDate", "ASC")
+      .getRawMany<{ snapshotDate: string; dailyQty: string }>();
+
+    const totalQuantity = dailyTotals.reduce(
+      (sum, row) => sum + Number(row.dailyQty ?? 0),
+      0,
+    );
+    const snapshotDays = dailyTotals.length;
+    const averageDailyStorage =
+      snapshotDays > 0 ? totalQuantity / snapshotDays : 0;
+
+    return {
+      contractId: contract.id,
+      customerId: contract.customerId,
+      warehouseId: contract.warehouseId,
+      days,
+      periodStart,
+      periodEnd,
+      snapshotDays,
+      totalQuantity,
+      averageDailyStorage,
+      dailyTotals: dailyTotals.map((row) => ({
+        snapshotDate: row.snapshotDate,
+        quantity: Number(row.dailyQty ?? 0),
+      })),
+    };
+  }
+
+  private async upsertProductSnapshots(
+    contract: ContractEntity,
+    snapshotAt: Date,
+    balances: InventoryEntity[],
+  ) {
+    const snapshotDate = snapshotAt.toISOString().slice(0, 10);
+    const byProduct = new Map<string, number>();
+
+    for (const row of balances) {
+      const qty = Number(row.quantity);
+      if (qty <= 0) continue;
+      byProduct.set(row.productId, (byProduct.get(row.productId) ?? 0) + qty);
+    }
+
+    for (const [productId, quantity] of byProduct) {
+      const existing = await this.storageSnapshotRepo.findOne({
+        where: {
+          tenantId: contract.tenantId,
+          snapshotDate,
+          warehouseId: contract.warehouseId,
+          customerId: contract.customerId,
+          productId,
+        },
+      });
+
+      if (existing) {
+        existing.quantity = quantity;
+        await this.storageSnapshotRepo.save(existing);
+        continue;
+      }
+
+      await this.storageSnapshotRepo.save(
+        this.storageSnapshotRepo.create({
+          tenantId: contract.tenantId,
+          snapshotDate,
+          warehouseId: contract.warehouseId,
+          customerId: contract.customerId,
+          productId,
+          quantity,
+        }),
+      );
+    }
   }
 
   private utcMidnight(date: Date): Date {

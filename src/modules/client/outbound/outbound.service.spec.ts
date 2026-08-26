@@ -116,11 +116,13 @@ describe("OutboundService", () => {
       save: jest.fn(async (row) => ({ id: row.id ?? "cnt-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
       find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn(),
       count: jest.fn().mockResolvedValue(0),
     };
     shipmentRepo = {
       save: jest.fn(async (row) => ({ id: row.id ?? "shp-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
+      findOne: jest.fn(),
     };
     locationRepo = { find: jest.fn(), findOne: jest.fn() };
     inventoryRepo = {
@@ -133,7 +135,7 @@ describe("OutboundService", () => {
       }),
     };
     inventoryService = {
-      adjust: jest.fn().mockResolvedValue({}),
+      adjust: jest.fn().mockResolvedValue({ id: "inv-stg-restored" }),
       move: jest.fn().mockResolvedValue({
         source: { id: "inv-1" },
         target: { id: "inv-stg", locationId: "stg-1" },
@@ -786,6 +788,103 @@ describe("OutboundService", () => {
             quantity: 10,
           }),
         }),
+      );
+    });
+  });
+
+  describe("reverseShipContainer", () => {
+    it("restores pack lines to staging and reverts container to ACTIVE", async () => {
+      containerRepo.findOne.mockResolvedValue({
+        id: "cnt-1",
+        tenantId: "tenant-1",
+        warehouseId: "wh-1",
+        outboundId: "out-1",
+        status: NSOutbound.EContainerStatus.SHIPPED,
+        shipmentId: "shp-1",
+      });
+      outboundRepo.findOne
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.SHIPPED }),
+        )
+        .mockResolvedValueOnce(
+          makeOutbound({ status: NSOutbound.EOutboundStatus.PACKED }),
+        );
+      shipmentRepo.findOne.mockResolvedValue({
+        id: "shp-1",
+        tenantId: "tenant-1",
+        status: NSOutbound.EShipmentStatus.DISPATCHED,
+      });
+      locationRepo.findOne.mockResolvedValue({
+        id: "stg-1",
+        warehouseId: "wh-1",
+        locationType: NSLocation.ELocationType.STAGING,
+        status: NSLocation.EStatus.ACTIVE,
+      });
+      packItemRepo.find.mockResolvedValue([
+        {
+          outboundItemId: "item-1",
+          productId: "prod-1",
+          quantity: 4,
+          batchNumber: "B1",
+        },
+      ]);
+      allocationRepo.find.mockResolvedValue([
+        {
+          id: "alloc-1",
+          outboundItemId: "item-1",
+          quantity: 4,
+          status: NSOutbound.EAllocationStatus.SHIPPED,
+          inventoryId: "inv-old",
+        },
+      ]);
+      outboundItemRepo.findOne.mockResolvedValue({
+        id: "item-1",
+        shippedQuantity: 4,
+      });
+      containerRepo.count
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(0);
+
+      await service.reverseShipContainer("cnt-1", { reason: "Carrier reject" });
+
+      expect(inventoryService.adjust).toHaveBeenCalledWith(
+        expect.objectContaining({
+          productId: "prod-1",
+          locationId: "stg-1",
+          delta: 4,
+        }),
+      );
+      expect(allocationRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: NSOutbound.EAllocationStatus.PICKED,
+        }),
+      );
+      expect(containerRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "cnt-1",
+          status: NSOutbound.EContainerStatus.ACTIVE,
+          shipmentId: null,
+        }),
+      );
+      expect(outboxService.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventName: "outbound.reversed",
+        }),
+      );
+    });
+
+    it("rejects reverse when container is not SHIPPED", async () => {
+      containerRepo.findOne.mockResolvedValue({
+        id: "cnt-1",
+        tenantId: "tenant-1",
+        warehouseId: "wh-1",
+        status: NSOutbound.EContainerStatus.ACTIVE,
+        shipmentId: null,
+      });
+
+      await expect(service.reverseShipContainer("cnt-1")).rejects.toBeInstanceOf(
+        BusinessException,
       );
     });
   });

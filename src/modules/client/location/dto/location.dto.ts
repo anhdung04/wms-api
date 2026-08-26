@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from "@nestjs/swagger";
-import { IsEnum, IsOptional, IsString, IsUUID, Length } from "class-validator";
+import { IsEnum, IsInt, IsOptional, IsString, IsUUID, Length, Min } from "class-validator";
 import { NSLocation } from "~/common/enums";
 import { PageRequest } from "~/@systems/utils/page.utils";
 
@@ -27,6 +27,12 @@ export class CreateLocationDto {
   @IsEnum(NSLocation.EStatus)
   @IsOptional()
   status?: NSLocation.EStatus;
+
+  @ApiPropertyOptional({ description: "Max pallets; omit for unlimited" })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxPallets?: number;
 }
 
 export class UpdateLocationDto extends PartialType(CreateLocationDto) {}

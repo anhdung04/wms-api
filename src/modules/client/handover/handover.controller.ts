@@ -7,6 +7,7 @@ import {
   AddHandoverDetailDto,
   CreateHandoverSessionDto,
   ScanHandoverContainerDto,
+  RejectHandoverContainerDto,
 } from "./dto";
 import { HandoverService } from "./handover.service";
 
@@ -41,6 +42,15 @@ export class HandoverController {
   @RequirePermissions([PERMISSION_CODES.OUTBOUND.HANDOVER])
   complete(@Param("id") id: string) {
     return this.handoverService.complete(id);
+  }
+
+  @DefPost("sessions/:id/reject")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.HANDOVER])
+  rejectContainer(
+    @Param("id") id: string,
+    @Body() dto: RejectHandoverContainerDto,
+  ) {
+    return this.handoverService.rejectContainer(id, dto);
   }
 
   @DefGet("sessions/:id")

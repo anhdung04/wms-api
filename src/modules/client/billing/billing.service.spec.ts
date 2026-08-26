@@ -8,6 +8,7 @@ import {
   InventoryRepo,
   InvoiceRepo,
   PaymentRepo,
+  StorageSnapshotRepo,
   WarehouseRepo,
 } from "~/domains/primary";
 import { BillingService } from "./billing.service";
@@ -36,6 +37,7 @@ describe("BillingService", () => {
   let invoiceRepo: Record<string, jest.Mock>;
   let paymentRepo: Record<string, jest.Mock>;
   let inventoryRepo: Record<string, jest.Mock>;
+  let storageSnapshotRepo: Record<string, jest.Mock>;
 
   const contract = {
     id: "ctr-1",
@@ -77,6 +79,23 @@ describe("BillingService", () => {
       create: jest.fn((row) => ({ ...row })),
     };
     inventoryRepo = { find: jest.fn().mockResolvedValue([]) };
+    storageSnapshotRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      save: jest.fn(async (row) => ({ id: row.id ?? "snap-1", ...row })),
+      create: jest.fn((row) => ({ ...row })),
+      createQueryBuilder: jest.fn(() => ({
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        groupBy: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getRawMany: jest.fn().mockResolvedValue([
+          { snapshotDate: "2026-08-24", dailyQty: "10" },
+          { snapshotDate: "2026-08-25", dailyQty: "20" },
+        ]),
+      })),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -94,6 +113,7 @@ describe("BillingService", () => {
           useValue: { findOne: jest.fn().mockResolvedValue({ id: "wh-1" }) },
         },
         { provide: InventoryRepo, useValue: inventoryRepo },
+        { provide: StorageSnapshotRepo, useValue: storageSnapshotRepo },
       ],
     }).compile();
 
@@ -124,10 +144,12 @@ describe("BillingService", () => {
       contractRepo.find.mockResolvedValue([contract]);
       inventoryRepo.find.mockResolvedValue([
         {
+          productId: "prod-1",
           quantity: 10,
           inventoryStatus: NSInventory.EStatus.GOOD,
         },
         {
+          productId: "prod-2",
           quantity: 5,
           inventoryStatus: NSInventory.EStatus.GOOD,
         },
@@ -143,6 +165,15 @@ describe("BillingService", () => {
           unitAmount: 1000,
           amount: 15000,
           contractId: "ctr-1",
+        }),
+      );
+      expect(storageSnapshotRepo.save).toHaveBeenCalledTimes(2);
+      expect(storageSnapshotRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customerId: "cus-1",
+          warehouseId: "wh-1",
+          productId: "prod-1",
+          quantity: 10,
         }),
       );
     });
@@ -165,6 +196,18 @@ describe("BillingService", () => {
 
       expect(result.count).toBe(0);
       expect(billingEventRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getAverageDailyStorage", () => {
+    it("returns mean of daily totals from product snapshots", async () => {
+      contractRepo.findOne.mockResolvedValue(contract);
+
+      const result = await service.getAverageDailyStorage("ctr-1", 30);
+
+      expect(result.averageDailyStorage).toBe(15);
+      expect(result.snapshotDays).toBe(2);
+      expect(result.totalQuantity).toBe(30);
     });
   });
 

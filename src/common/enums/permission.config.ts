@@ -81,6 +81,7 @@ export namespace NSPermissionConfig {
       PICK: "OUTBOUND.PICK",
       PACK: "OUTBOUND.PACK",
       SHIP: "OUTBOUND.SHIP",
+      REVERSE: "OUTBOUND.REVERSE",
       CANCEL: "OUTBOUND.CANCEL",
       HANDOVER: "OUTBOUND.HANDOVER",
       WAVE: "OUTBOUND.WAVE",

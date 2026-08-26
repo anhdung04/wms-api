@@ -40,7 +40,7 @@ describe("Platform & Partner (e2e)", () => {
     if (!reachable) {
       bootError = new Error(`Postgres not reachable at ${dbHost}:${dbPort}`);
       if (requireE2e) throw bootError;
-      // eslint-disable-next-line no-console
+       
       console.warn(
         "[e2e] AppModule boot skipped — start `yarn compose:up` or set E2E_REQUIRE=true",
       );
@@ -65,7 +65,7 @@ describe("Platform & Partner (e2e)", () => {
     } catch (error) {
       bootError = error;
       if (requireE2e) throw error;
-      // eslint-disable-next-line no-console
+       
       console.warn(
         "[e2e] AppModule boot skipped:",
         error instanceof Error ? error.message : error,

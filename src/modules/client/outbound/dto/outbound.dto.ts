@@ -199,3 +199,16 @@ export class ShipOutboundDto {
   @IsUUID("4", { each: true })
   containerIds?: string[];
 }
+
+export class ReverseShipContainerDto {
+  @ApiPropertyOptional({ description: "STAGING location for restored stock" })
+  @IsOptional()
+  @IsUUID("4")
+  returnLocationId?: string;
+
+  @ApiPropertyOptional({ example: "Carrier rejected at dock" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}

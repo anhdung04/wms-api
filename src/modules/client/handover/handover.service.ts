@@ -19,6 +19,7 @@ import {
   AddHandoverDetailDto,
   CreateHandoverSessionDto,
   ScanHandoverContainerDto,
+  RejectHandoverContainerDto,
 } from "./dto";
 
 @Injectable()
@@ -250,6 +251,61 @@ export class HandoverService {
         carrierId: session.carrierId ?? null,
         tenantId,
         shipmentCount: count,
+      },
+    });
+
+    return this.detail(sessionId);
+  }
+
+  /** Carrier reject: reverse-ship container and mark handover detail. */
+  @Transactional()
+  async rejectContainer(sessionId: string, dto: RejectHandoverContainerDto) {
+    const tenantId = clientSessionContext.tenantId;
+    const session = await this.findSessionOrFail(sessionId);
+    if (session.status !== NSOutbound.EHandoverStatus.IN_PROGRESS) {
+      throw new BusinessException(
+        `Cannot reject in handover status ${session.status}`,
+      );
+    }
+
+    const container = await this.containerRepo.findOne({
+      where: { id: dto.containerId, tenantId },
+    });
+    if (!container) throw new BusinessException("Container not found");
+    if (container.warehouseId !== session.warehouseId) {
+      throw new BusinessException("Container warehouse mismatch");
+    }
+
+    const detail = await this.detailRepo.findOne({
+      where: { tenantId, sessionId, containerId: container.id },
+    });
+    if (!detail) {
+      throw new BusinessException("Container not on this handover session");
+    }
+    if (detail.rejectedAt) {
+      throw new BusinessException("Container already rejected on session");
+    }
+
+    await this.outboundService.reverseShipContainer(container.id!, {
+      returnLocationId: dto.returnLocationId,
+      reason: dto.reason,
+    });
+
+    detail.rejectedAt = new Date();
+    detail.rejectReason = dto.reason ?? null;
+    await this.detailRepo.save(detail);
+
+    await this.outboxService.enqueue({
+      eventName: "handover.carrier_rejected",
+      idempotencyKey: `handover.carrier_rejected:${session.id}:${container.id}`,
+      tenantId,
+      payload: {
+        sessionId: session.id,
+        warehouseId: session.warehouseId,
+        tenantId,
+        containerId: container.id,
+        outboundId: container.outboundId,
+        reason: dto.reason ?? null,
       },
     });
 
