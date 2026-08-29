@@ -1,0 +1,27 @@
+# CD DEV — merge/push to develop → CI (must pass) → image SHA → EKS rolling update.
+name: CD · development
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+concurrency:
+  group: cd-dev
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Gate (CI)
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy DEV
+    needs: ci
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: development
+      k8s_dir: k8s/dev
+      namespace: wms-dev
+      extra_tag: dev
+    secrets: inherit

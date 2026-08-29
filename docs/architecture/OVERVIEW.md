@@ -35,6 +35,7 @@ Learning notes live alongside the reference roadmap in the sibling study repo:
 - Phase 1–4 roadmap: `ape_wms_api/docs/phase-4/ROADMAP.md`
 - This portfolio ADR: [ADR-001 Outbox + Webhook Queue](./ADR-001-outbox-webhook-queue.md)
 - Changelog: [CHANGELOG.md](./CHANGELOG.md)
+- CI/CD (GitHub Actions + EKS): [../CICD.md](../CICD.md)
 
 ## Security notes (audit)
 

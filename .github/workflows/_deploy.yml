@@ -1,0 +1,706 @@
+# ============================================================
+# REUSABLE CD WORKFLOW
+# ============================================================
+# Workflow này chịu trách nhiệm DEPLOY WMS lên AWS.
+#
+# Luồng chính:
+#
+#   Source code
+#       ↓
+#   Docker build
+#       ↓
+#   Docker Image
+#       ↓
+#   Push Image lên AWS ECR
+#       ↓
+#   Kết nối AWS EKS (Kubernetes)
+#       ↓
+#   Apply các file k8s/*.yaml
+#       ↓
+#   Kubernetes dùng image mới
+#       ↓
+#   Rolling Update
+#       ↓
+#   Chờ Pod mới Ready
+#
+# Đây là "reusable workflow", nghĩa là workflow khác
+# (ví dụ cd-dev.yml / cd-prod.yml) sẽ gọi workflow này.
+#
+# Secrets được lấy từ GitHub Environment, KHÔNG commit vào source code.
+#
+# Nếu chưa cấu hình AWS_ACCESS_KEY_ID:
+# → Workflow sẽ bỏ qua phần ECR/EKS
+# → Job vẫn SUCCESS
+# → Phù hợp khi project portfolio chưa có AWS/EKS thật.
+# ============================================================
+
+name: Deploy (reusable)
+
+# ============================================================
+# WORKFLOW CALL
+# ============================================================
+# Workflow này không tự chạy khi push code.
+# Nó được workflow khác gọi thông qua:
+#
+#   uses: ./.github/workflows/_deploy.yml
+#
+# Ví dụ cd-dev.yml:
+#
+#   deploy:
+#     needs: ci
+#     uses: ./.github/workflows/_deploy.yml
+# ============================================================
+
+on:
+  workflow_call:
+    # ----------------------------------------------------------
+    # INPUTS
+    # ----------------------------------------------------------
+    # Các giá trị mà workflow gọi _deploy.yml sẽ truyền vào.
+    # ----------------------------------------------------------
+    inputs:
+      # GitHub Environment cần sử dụng.
+      #
+      # Ví dụ:
+      #   development
+      #   production
+      #
+      # Environment quyết định secrets/variables nào được sử dụng.
+      environment:
+        description: GitHub Environment name (development | production)
+        required: true
+        type: string
+
+      # Thư mục chứa Kubernetes manifest.
+      #
+      # DEV:
+      #   k8s/dev/
+      #
+      # PROD:
+      #   k8s/prod/
+      #
+      # Nhờ input này mà _deploy.yml có thể dùng chung
+      # cho cả DEV và PROD.
+      k8s_dir:
+        description: Manifest directory (k8s/dev or k8s/prod)
+        required: true
+        type: string
+
+      # Namespace Kubernetes mà WMS sẽ được deploy vào.
+      #
+      # Ví dụ:
+      #   wms-dev
+      #   wms-prod
+      namespace:
+        required: true
+        type: string
+
+      # Tag phụ cho Docker image.
+      #
+      # Image luôn được tag bằng Git SHA.
+      #
+      # Có thể thêm tag dễ đọc:
+      #
+      # DEV:
+      #   :dev
+      #
+      # PROD:
+      #   :v1.0.0
+      #
+      # Nhưng SHA vẫn là tag chính để xác định chính xác
+      # image được build từ commit nào.
+      extra_tag:
+        description: Extra image tag besides git SHA (dev, prod, or v1.2.3)
+        required: false
+        type: string
+        default: ""
+
+# ============================================================
+# JOBS
+# ============================================================
+
+jobs:
+  # ----------------------------------------------------------
+  # JOB DEPLOY
+  # ----------------------------------------------------------
+  # Job này thực hiện toàn bộ quá trình:
+  #
+  #   Checkout
+  #      ↓
+  #   AWS login
+  #      ↓
+  #   Login ECR
+  #      ↓
+  #   Docker build
+  #      ↓
+  #   Docker push ECR
+  #      ↓
+  #   Connect EKS
+  #      ↓
+  #   kubectl apply
+  #      ↓
+  #   Rolling update
+  # ----------------------------------------------------------
+  deploy:
+    # Tên hiển thị trên GitHub Actions.
+    name: Image + rolling update
+
+    # GitHub tạo một máy Ubuntu tạm thời để chạy job.
+    #
+    # Máy này có thể sử dụng:
+    #   - Docker
+    #   - AWS CLI
+    #   - kubectl
+    #   - Git
+    runs-on: ubuntu-latest
+
+    # Nếu deploy chạy quá 30 phút → job fail.
+    # Tránh trường hợp workflow bị treo vô hạn.
+    timeout-minutes: 30
+
+    # Chọn GitHub Environment dựa trên input.
+    #
+    # Ví dụ:
+    #   development → Environment development
+    #   production  → Environment production
+    #
+    # Environment có thể chứa:
+    #   AWS_ACCESS_KEY_ID
+    #   AWS_SECRET_ACCESS_KEY
+    #   AWS_REGION
+    #   EKS_CLUSTER_NAME
+    #
+    # PROD còn có thể yêu cầu reviewer approve trước khi deploy.
+    environment: ${{ inputs.environment }}
+
+    # Workflow chỉ cần quyền đọc source code repository.
+    # Không cần quyền ghi code.
+    permissions:
+      contents: read
+
+    # ----------------------------------------------------------
+    # ENVIRONMENT VARIABLES
+    # ----------------------------------------------------------
+    env:
+      # Tên repository Docker trên AWS ECR.
+      #
+      # Nếu GitHub Variable ECR_REPOSITORY tồn tại:
+      #   → dùng giá trị đó.
+      #
+      # Nếu không:
+      #   → mặc định là enterprise-wms-api.
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'enterprise-wms-api' }}
+
+    # ==========================================================
+    # STEPS
+    # ==========================================================
+    steps:
+      # --------------------------------------------------------
+      # 1. CHECKOUT SOURCE CODE
+      # --------------------------------------------------------
+      # GitHub Runner ban đầu chưa có source code.
+      #
+      # Step này clone/checkout commit hiện tại xuống runner.
+      #
+      # Sau step này runner có:
+      #
+      #   src/
+      #   Dockerfile
+      #   package.json
+      #   k8s/
+      #   ...
+      #
+      # để có thể build Docker image.
+      # --------------------------------------------------------
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # --------------------------------------------------------
+      # 2. KIỂM TRA AWS CREDENTIALS
+      # --------------------------------------------------------
+      # Kiểm tra xem GitHub đã được cấu hình AWS credentials chưa.
+      #
+      # Mục đích:
+      #
+      # Nếu chưa có AWS:
+      #   → không deploy thật
+      #   → skip ECR/EKS
+      #   → job vẫn SUCCESS
+      #
+      # Nếu có AWS:
+      #   → tiếp tục build image + deploy EKS.
+      # --------------------------------------------------------
+      - name: Detect AWS credentials
+
+        # Đặt ID cho step.
+        #
+        # Step phía sau có thể đọc kết quả:
+        #
+        #   steps.aws.outputs.configured
+        id: aws
+
+        # Lấy AWS Access Key từ GitHub Secrets.
+        #
+        # Secret KHÔNG nằm trong source code.
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+
+        run: |
+
+          # Kiểm tra AWS_ACCESS_KEY_ID có rỗng hay không.
+          #
+          # -z = chuỗi rỗng.
+          if [ -z "$AWS_ACCESS_KEY_ID" ]; then
+
+            # Ghi output:
+            #
+            # configured=false
+            #
+            # Step sau sẽ dựa vào giá trị này để quyết định
+            # có chạy phần AWS hay không.
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+
+            # Hiển thị notice trên GitHub Actions.
+            echo "::notice::AWS_ACCESS_KEY_ID is not set — skip ECR/EKS. See docs/CICD.md"
+
+          else
+
+            # AWS credentials đã được cấu hình.
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+
+          fi
+
+      # --------------------------------------------------------
+      # 3. CONFIGURE AWS CREDENTIALS
+      # --------------------------------------------------------
+      # Nếu AWS đã được cấu hình:
+      #
+      #   GitHub Runner
+      #        ↓
+      #      AWS
+      #
+      # Sau step này runner có thể gọi AWS CLI,
+      # ví dụ:
+      #
+      #   aws eks ...
+      #   aws ecr ...
+      # --------------------------------------------------------
+      - name: Configure AWS credentials
+
+        # Chỉ chạy nếu step Detect AWS xác định
+        # rằng AWS credentials tồn tại.
+        if: steps.aws.outputs.configured == 'true'
+
+        uses: aws-actions/configure-aws-credentials@v4
+
+        with:
+          # AWS Access Key.
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+
+          # AWS Secret Access Key.
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+          # Region AWS.
+          #
+          # Ví dụ:
+          #   ap-southeast-1
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      # --------------------------------------------------------
+      # 4. LOGIN AMAZON ECR
+      # --------------------------------------------------------
+      # ECR = Elastic Container Registry.
+      #
+      # Hiểu đơn giản:
+      #
+      #   ECR = "Kho Docker Image trên AWS"
+      #
+      # Docker image sau khi build sẽ được push vào đây.
+      #
+      #   Docker Image
+      #        ↓
+      #       ECR
+      # --------------------------------------------------------
+      - name: Login to Amazon ECR
+
+        # Chỉ chạy khi AWS credentials tồn tại.
+        if: steps.aws.outputs.configured == 'true'
+
+        # ID của step này để lấy thông tin registry ở step sau.
+        id: login-ecr
+
+        # Action chính thức dùng để Docker login vào ECR.
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # --------------------------------------------------------
+      # 5. BUILD + PUSH DOCKER IMAGE
+      # --------------------------------------------------------
+      # Đây là bước đóng gói WMS thành Docker Image
+      # và đưa image lên ECR.
+      #
+      # Luồng:
+      #
+      #   Source code
+      #       ↓
+      #   Dockerfile
+      #       ↓
+      #   docker build
+      #       ↓
+      #   Docker Image
+      #       ↓
+      #   docker push
+      #       ↓
+      #   ECR
+      # --------------------------------------------------------
+      - name: Build and push image (SHA, never :latest-only)
+
+        # Chỉ build/push nếu AWS credentials tồn tại.
+        if: steps.aws.outputs.configured == 'true'
+
+        # ID của step để step sau lấy URI image.
+        id: image
+
+        env:
+          # Registry URL được trả về từ bước Login ECR.
+          #
+          # Ví dụ:
+          #
+          # 123456789.dkr.ecr.ap-southeast-1.amazonaws.com
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+
+          # Git SHA của commit hiện tại.
+          #
+          # Ví dụ:
+          #
+          # abc123def456...
+          #
+          # Dùng SHA để biết chính xác image được build
+          # từ commit nào.
+          IMAGE_SHA: ${{ github.sha }}
+
+          # Tag phụ truyền từ cd-dev.yml / cd-prod.yml.
+          #
+          # DEV:
+          #   dev
+          #
+          # PROD:
+          #   v1.0.0
+          EXTRA_TAG: ${{ inputs.extra_tag }}
+
+        run: |
+
+          # Ghép registry + repository thành tên image.
+          #
+          # Ví dụ:
+          #
+          # ECR_REGISTRY =
+          # 123456789.dkr.ecr.ap-southeast-1.amazonaws.com
+          #
+          # ECR_REPOSITORY =
+          # enterprise-wms-api
+          #
+          # IMAGE =
+          # 123456789.dkr.ecr.ap-southeast-1.amazonaws.com/enterprise-wms-api
+          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY"
+
+
+          # ----------------------------------------------------
+          # BUILD DOCKER IMAGE
+          # ----------------------------------------------------
+          # Dùng Dockerfile ở thư mục hiện tại để build WMS.
+          #
+          # Image được tag bằng Git SHA.
+          #
+          # Ví dụ:
+          #
+          # enterprise-wms-api:abc123
+          #
+          # Điều này giúp biết chính xác image tương ứng
+          # với commit nào.
+          docker build -t "$IMAGE:$IMAGE_SHA" -f Dockerfile .
+
+
+          # ----------------------------------------------------
+          # PUSH IMAGE LÊN ECR
+          # ----------------------------------------------------
+          #
+          # Đưa image vừa build lên AWS ECR.
+          #
+          # Ví dụ:
+          #
+          # ECR/
+          #   enterprise-wms-api:abc123
+          docker push "$IMAGE:$IMAGE_SHA"
+
+
+          # ----------------------------------------------------
+          # TẠO EXTRA TAG NẾU CÓ
+          # ----------------------------------------------------
+          #
+          # Ví dụ DEV:
+          #
+          #   SHA = abc123
+          #   EXTRA_TAG = dev
+          #
+          # Kết quả:
+          #
+          #   enterprise-wms-api:abc123
+          #   enterprise-wms-api:dev
+          #
+          # Hai tag này trỏ tới cùng Docker image.
+          if [ -n "$EXTRA_TAG" ]; then
+
+            # Tạo tag phụ từ image SHA.
+            docker tag "$IMAGE:$IMAGE_SHA" "$IMAGE:$EXTRA_TAG"
+
+            # Push tag phụ lên ECR.
+            docker push "$IMAGE:$EXTRA_TAG"
+
+          fi
+
+
+          # Lưu URI image vào output của step.
+          #
+          # Step sau có thể lấy bằng:
+          #
+          #   steps.image.outputs.uri
+          #
+          # Ví dụ:
+          #
+          # 123456789.dkr.ecr.ap-southeast-1.amazonaws.com/
+          # enterprise-wms-api:abc123
+          echo "uri=$IMAGE:$IMAGE_SHA" >> "$GITHUB_OUTPUT"
+
+      # --------------------------------------------------------
+      # 6. KẾT NỐI GITHUB RUNNER VỚI EKS
+      # --------------------------------------------------------
+      # EKS = Elastic Kubernetes Service.
+      #
+      # Hiểu đơn giản:
+      #
+      #   ECR = nơi chứa Docker Image
+      #
+      #   EKS = nơi Kubernetes chạy WMS
+      #
+      # Trước bước này:
+      #
+      #   kubectl
+      #      ↓
+      #     chưa biết
+      #     cluster nào
+      #
+      # Sau bước này:
+      #
+      #   kubectl
+      #      ↓
+      #   EKS Cluster
+      # --------------------------------------------------------
+      - name: Update kubeconfig
+
+        # Chỉ chạy khi AWS credentials tồn tại.
+        if: steps.aws.outputs.configured == 'true'
+
+        run: |
+
+          # Cấu hình kubeconfig cho kubectl.
+          #
+          # EKS_CLUSTER_NAME:
+          #   Tên Kubernetes cluster trên AWS.
+          #
+          # AWS_REGION:
+          #   Region chứa cluster.
+          aws eks update-kubeconfig \
+            --name "${{ secrets.EKS_CLUSTER_NAME }}" \
+            --region "${{ secrets.AWS_REGION }}"
+
+      # --------------------------------------------------------
+      # 7. APPLY KUBERNETES MANIFEST
+      # --------------------------------------------------------
+      # kubectl apply = nói Kubernetes:
+      #
+      # "Hãy tạo hoặc cập nhật resource theo các file YAML này."
+      #
+      # Các file:
+      #
+      # namespace.yaml
+      #   → tạo namespace
+      #
+      # configmap.yaml
+      #   → configuration không phải secret
+      #
+      # deployment.yaml
+      #   → mô tả cách chạy WMS Pod
+      #
+      # service.yaml
+      #   → expose WMS bên trong Kubernetes
+      #
+      # ingress.yaml
+      #   → định tuyến traffic từ bên ngoài vào WMS
+      # --------------------------------------------------------
+      - name: Apply non-secret manifests
+
+        # Chỉ chạy khi AWS credentials tồn tại.
+        if: steps.aws.outputs.configured == 'true'
+
+        run: |
+
+          # Tạo/cập nhật namespace.
+          #
+          # Ví dụ:
+          #   wms-dev
+          kubectl apply -f "${{ inputs.k8s_dir }}/namespace.yaml"
+
+
+          # Tạo/cập nhật ConfigMap.
+          #
+          # Chứa các configuration không nhạy cảm.
+          kubectl apply -f "${{ inputs.k8s_dir }}/configmap.yaml"
+
+
+          # Tạo/cập nhật Deployment.
+          #
+          # Deployment quản lý các Pod chạy WMS.
+          kubectl apply -f "${{ inputs.k8s_dir }}/deployment.yaml"
+
+
+          # Tạo/cập nhật Service.
+          #
+          # Service giúp traffic tìm tới Pod WMS.
+          kubectl apply -f "${{ inputs.k8s_dir }}/service.yaml"
+
+
+          # Tạo/cập nhật Ingress.
+          #
+          # Dùng để đưa traffic từ bên ngoài vào WMS
+          # thông qua Load Balancer/Ingress controller.
+          kubectl apply -f "${{ inputs.k8s_dir }}/ingress.yaml"
+
+      # --------------------------------------------------------
+      # 8. ROLLING UPDATE
+      # --------------------------------------------------------
+      # Đây là bước bảo Kubernetes dùng Docker image mới.
+      #
+      # Ví dụ hiện tại:
+      #
+      #   Pod A → image abc123
+      #   Pod B → image abc123
+      #
+      # Commit mới:
+      #
+      #   def456
+      #
+      # Kubernetes sẽ tạo Pod chạy:
+      #
+      #   Pod mới → image def456
+      #
+      # Sau khi Pod mới Ready:
+      #
+      #   Pod cũ → được thay thế
+      #
+      # Đây gọi là ROLLING UPDATE.
+      # --------------------------------------------------------
+      - name: Rolling update to this SHA
+
+        # Chỉ chạy khi AWS credentials tồn tại.
+        if: steps.aws.outputs.configured == 'true'
+
+        env:
+          # Lấy URI Docker image vừa build + push ở step trước.
+          IMAGE: ${{ steps.image.outputs.uri }}
+
+          # Namespace Kubernetes.
+          #
+          # Ví dụ:
+          #   wms-dev
+          #   wms-prod
+          NS: ${{ inputs.namespace }}
+
+        run: |
+
+          # ----------------------------------------------------
+          # NÓI KUBERNETES DÙNG IMAGE MỚI
+          # ----------------------------------------------------
+          #
+          # deployment/wms-api
+          #   → Deployment tên wms-api
+          #
+          # wms-api=$IMAGE
+          #   → container wms-api dùng image mới
+          #
+          # -n "$NS"
+          #   → thực hiện trong namespace tương ứng.
+          #
+          # Ví dụ:
+          #
+          # deployment/wms-api
+          #      ↓
+          # image = ECR/enterprise-wms-api:abc123
+          kubectl set image "deployment/wms-api" "wms-api=$IMAGE" -n "$NS"
+
+
+          # ----------------------------------------------------
+          # CHỜ ROLLING UPDATE HOÀN THÀNH
+          # ----------------------------------------------------
+          #
+          # Kubernetes phải:
+          #
+          #   tạo Pod mới
+          #       ↓
+          #   pull Docker image
+          #       ↓
+          #   start container
+          #       ↓
+          #   health check
+          #       ↓
+          #   Pod Ready
+          #
+          # Nếu quá 180 giây:
+          #   → command fail
+          #   → job Deploy fail.
+          kubectl rollout status "deployment/wms-api" -n "$NS" --timeout=180s
+
+
+          # ----------------------------------------------------
+          # HIỂN THỊ CÁC POD SAU DEPLOY
+          # ----------------------------------------------------
+          #
+          # Giúp nhìn nhanh:
+          #
+          #   Pod nào đang chạy
+          #   Pod nào Ready
+          #   Pod nào Pending/Failed
+          #
+          # -l app=wms-api
+          #   → chỉ lấy Pod có label app=wms-api
+          #
+          # -o wide
+          #   → hiển thị thêm thông tin như IP, Node...
+          kubectl get pods -n "$NS" -l app=wms-api -o wide
+
+      # --------------------------------------------------------
+      # 9. ROLLBACK HINT
+      # --------------------------------------------------------
+      # Step này KHÔNG tự động rollback.
+      #
+      # Nếu bất kỳ step nào phía trên fail:
+      #
+      #   Deploy ❌
+      #
+      # thì GitHub in ra command để developer/operator
+      # rollback thủ công.
+      # --------------------------------------------------------
+      - name: Rollback hint
+
+        # failure() = chỉ chạy khi workflow trước đó có lỗi.
+        #
+        # Đồng thời chỉ hiển thị rollback nếu AWS
+        # thực sự được cấu hình.
+        if: failure() && steps.aws.outputs.configured == 'true'
+
+        run: |
+
+          # In lỗi lên GitHub Actions.
+          #
+          # Command này có thể dùng để quay Deployment
+          # về revision trước.
+          echo "::error::Rollout failed. Rollback: kubectl rollout undo deployment/wms-api -n ${{ inputs.namespace }}"

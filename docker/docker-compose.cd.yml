@@ -1,0 +1,11 @@
+# Use a pre-built SHA image instead of building from Dockerfile.
+# This is the local equivalent of "CD already built the artifact; now run it".
+#
+#   docker build -t wms-api:$(git rev-parse HEAD) .
+#   IMAGE_TAG=$(git rev-parse HEAD) docker compose -p wms \
+#     -f docker/docker-compose.yml -f docker/docker-compose.cd.yml up -d --no-build api
+services:
+  api:
+    image: wms-api:${IMAGE_TAG:?set IMAGE_TAG to the git SHA}
+    pull_policy: never
+    build: !reset

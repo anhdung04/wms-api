@@ -83,7 +83,7 @@ Default local DB from `.env.example`: `postgres://wms:wms@localhost:5432/wms_dev
 - CORS allowlist: `CORS_ORIGINS` (not `*`)
 - Refresh tokens stored **hashed** (see member-auth)
 
-Details: [docs/architecture/OVERVIEW.md](docs/architecture/OVERVIEW.md) · [ADR-001](docs/architecture/ADR-001-outbox-webhook-queue.md)
+Details: [docs/architecture/OVERVIEW.md](docs/architecture/OVERVIEW.md) · [ADR-001](docs/architecture/ADR-001-outbox-webhook-queue.md) · [CI/CD](docs/CICD.md)
 
 ## Phase docs (study roadmap)
 
@@ -96,11 +96,18 @@ Sibling study notes / roadmap (do not copy business logic):
 ```bash
 yarn dev          # watch
 yarn build
-yarn lint
+yarn lint         # eslint --fix (local)
+yarn lint:check   # eslint, no --fix (same as GitHub CI)
 yarn test         # unit
 yarn test:e2e     # health + partner smoke (needs DB/Redis)
 yarn compose:up
 ```
+
+## CI/CD
+
+PR → **CI** (lint/unit/e2e/build). Merge `develop` → **CD DEV** (image tag = git SHA, rolling update). Tag `vX.Y.Z` → **CD PROD** (GitHub Environment approval).
+
+Hướng dẫn test trên GitHub Actions và EKS: [docs/CICD.md](docs/CICD.md).
 
 ## Stack
 
