@@ -1,4 +1,4 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Column, Entity, Index, JoinColumn, ManyToOne } from "typeorm";
 import { NSLocation } from "~/common/enums";
 import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
@@ -36,6 +36,14 @@ export class LocationEntity extends PrimaryBaseEntity {
   @Column({ type: "uuid" })
   @Index()
   warehouseId: string;
+
+  @ApiPropertyOptional({ description: "Max pallets allowed; null = unlimited" })
+  @Column({ type: "int", nullable: true })
+  maxPallets?: number | null;
+
+  @ApiProperty({ example: 0 })
+  @Column({ type: "int", default: 0 })
+  currentPallets: number;
 
   @ManyToOne(() => LevelEntity, (level) => level.locations)
   @JoinColumn({ name: "levelId" })

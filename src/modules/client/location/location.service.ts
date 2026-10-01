@@ -75,6 +75,7 @@ export class LocationService {
         warehouseId,
         locationType: data.locationType ?? NSLocation.ELocationType.STORAGE,
         status: data.status ?? NSLocation.EStatus.ACTIVE,
+        currentPallets: 0,
       }),
     );
   }

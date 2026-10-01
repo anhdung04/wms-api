@@ -183,17 +183,19 @@ export class MemberAuthService {
   }
 
   /**
-   * Đăng nhập local: username + password, scoped theo tenantId.
-   * Tài khoản chỉ do admin tạo qua POST /api/client/members.
+   * Local login: username + password.
+   * tenantId optional — when omitted, resolve by username (portfolio single-tenant UX).
    */
   async login(dto: {
     username: string;
     password: string;
-    tenantId: string;
+    tenantId?: string;
   }): Promise<MemberAuthResponse> {
     const { username, password, tenantId } = dto;
+    const where = tenantId ? { username, tenantId } : { username };
     const member = await this.memberRepo.findOne({
-      where: { username, tenantId },
+      where,
+      relations: { roles: true, warehouseMembers: true },
     });
 
     if (!member || !member.password) {
@@ -212,6 +214,16 @@ export class MemberAuthService {
 
     return this.makeAuthResponse(member);
   }
+
+  /** Current member session for FE shell (roles + warehouse scope). */
+  async me(memberId: string): Promise<Omit<MemberEntity, "password">> {
+    const member = await this.getMemberSessionInfo(memberId);
+    if (!member) {
+      throw new UnauthorizedException("Member not found");
+    }
+    return member;
+  }
+
   async getMemberSessionInfo(id: string): Promise<MemberEntity> {
     const memberInDb = await this.memberRepo.findOne({
       where: { id },

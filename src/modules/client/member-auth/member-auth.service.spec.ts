@@ -81,7 +81,6 @@ describe("MemberAuthService", () => {
       const result = await service.login({
         username: "admin",
         password: "secret1",
-        tenantId: "tenant-1",
       });
 
       expect(result.tokenType).toBe("Bearer");
@@ -90,6 +89,9 @@ describe("MemberAuthService", () => {
       expect(result.member).not.toHaveProperty("password");
       expect(jwtService.signAsync).toHaveBeenCalled();
       expect(refreshTokenRepo.save).toHaveBeenCalled();
+      expect(memberRepo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { username: "admin" } }),
+      );
     });
 
     it("throws UnauthorizedException for bad password", async () => {
@@ -100,7 +102,6 @@ describe("MemberAuthService", () => {
         service.login({
           username: "admin",
           password: "wrong",
-          tenantId: "tenant-1",
         }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
@@ -112,7 +113,6 @@ describe("MemberAuthService", () => {
         service.login({
           username: "nobody",
           password: "secret1",
-          tenantId: "tenant-1",
         }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });

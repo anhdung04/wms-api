@@ -1,35 +1,300 @@
-# CI — Milestone 1
-# Why: Quality gate lint + unit test + build trên mọi PR/push main.
+# Tên của workflow, hiển thị trên GitHub Actions.
 name: CI
 
+# Xác định những trường hợp workflow CI được kích hoạt.
 on:
-  push:
-    branches: [main, master, develop]
+  # Chạy CI khi tạo PR hoặc có commit mới được push vào PR.
+  # Mục đích: kiểm tra code trước khi merge vào main/master.
   pull_request:
 
-jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  # Chạy CI khi có commit được push trực tiếp vào main hoặc master.
+  push:
+    branches: [main, master]
 
+  # Cho phép workflow khác gọi workflow CI này.
+  # Ví dụ: cd.yml có thể gọi CI trước khi deploy.
+  workflow_call:
+
+  # Cho phép developer chạy CI thủ công trên GitHub:
+  # Actions → CI → Run workflow.
+  workflow_dispatch:
+
+# Kiểm soát các CI run chạy đồng thời.
+concurrency:
+  # Tạo một concurrency group riêng theo workflow và branch/PR.
+  #
+  # Ví dụ:
+  # PR #101 → một group riêng
+  # PR #102 → một group riêng
+  #
+  # Vì vậy nhiều PR của nhiều developer vẫn có thể chạy CI song song.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+
+  # Chỉ hủy CI cũ khi event hiện tại là Pull Request.
+  #
+  # Ví dụ cùng một PR:
+  # Commit A → CI đang chạy
+  # Commit B → CI A bị hủy, CI B chạy
+  #
+  # Vì commit B là code mới nhất nên không cần tiếp tục test commit A.
+  #
+  # Với push vào main/master:
+  # giá trị này = false → không hủy CI cũ.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Job chính của CI.
+  # Thực hiện lần lượt: lint → unit test → E2E → build.
+  build-and-test:
+    # Tên job hiển thị trên GitHub Actions.
+    name: Lint · test · e2e · build
+
+    # Sử dụng GitHub-hosted runner chạy Ubuntu.
+    runs-on: ubuntu-latest
+
+    # Job tối đa chạy 25 phút.
+    # Nếu vượt quá thời gian này thì CI bị timeout và fail.
+    timeout-minutes: 25
+
+    # Các service cần thiết cho application/test.
+    # GitHub Actions sẽ khởi động các service này cùng với job.
+    services:
+      # PostgreSQL dùng cho application và E2E test.
+      postgres:
+        image: postgres:16-alpine
+
+        # Cấu hình PostgreSQL.
+        env:
+          # Username kết nối database.
+          POSTGRES_USER: anhdung
+
+          # Password kết nối database.
+          POSTGRES_PASSWORD: 111000
+
+          # Tên database CI sử dụng.
+          POSTGRES_DB: postgres
+
+        # Map port PostgreSQL container ra runner.
+        # Application có thể kết nối tới localhost:5432.
+        ports:
+          - 5432:5432
+
+        # Health check để kiểm tra PostgreSQL đã sẵn sàng hay chưa.
+        options: >-
+          --health-cmd "pg_isready -U wms -d wms_dev"
+
+          # Kiểm tra health mỗi 5 giây.
+          --health-interval 5s
+
+          # Mỗi lần kiểm tra tối đa 5 giây.
+          --health-timeout 5s
+
+          # Thử tối đa 10 lần nếu PostgreSQL chưa sẵn sàng.
+          --health-retries 10
+
+      # Redis dùng cho application/test.
+      #redis:
+      #: redis:7-alpine
+
+      # Map Redis container ra runner.
+      # Application có thể kết nối tới localhost:6379.
+      #ports:
+      #- 6379:6379
+
+      # Health check Redis.
+      # redis-cli ping phải trả về PONG thì Redis mới được xem là healthy.
+      #options: >-
+      #--health-cmd "redis-cli ping"
+
+      # Kiểm tra health mỗi 5 giây.
+      # --health-interval 5s
+
+      # Mỗi lần kiểm tra tối đa 5 giây.
+      #--health-timeout 5s
+
+      # Thử tối đa 10 lần nếu Redis chưa sẵn sàng.
+      #--health-retries 10
+
+    # Các biến môi trường dùng chung cho toàn bộ job.
+    env:
+      # Cho application biết đang chạy trong môi trường CI.
+      CI: "true"
+
+      # Port mà NestJS application sử dụng.
+      PORT: 4001
+
+      # Sử dụng UTC để thời gian trong CI/test nhất quán.
+      TZ: UTC
+
+      # Timeout request: 180 giây.
+      REQUEST_TIMEOUT: 180000
+
+      # Cấu hình Swagger cho môi trường CI.
+      SWAGGER_TITLE: Enterprise WMS API
+      SWAGGER_DESCRIPTION: CI
+      SWAGGER_VERSION: "1.0"
+
+      # ============================================================
+      # Cấu hình PostgreSQL / TypeORM
+      # ============================================================
+
+      # Loại database sử dụng.
+      DB_PRIMARY_TYPE: postgres
+
+      # PostgreSQL service chạy trên runner.
+      DB_PRIMARY_HOST: localhost
+
+      # Port PostgreSQL.
+      DB_PRIMARY_PORT: 5432
+
+      # Username PostgreSQL.
+      DB_PRIMARY_USERNAME: anhdung
+
+      # Password PostgreSQL.
+      DB_PRIMARY_PASSWORD: 111000
+
+      # Database dùng cho CI.
+      DB_PRIMARY_DATABASE: postgres
+
+      # Cho phép TypeORM tự đồng bộ Entity với database.
+      #
+      # Có thể dùng trong CI vì database được tạo mới cho mỗi run.
+      # Production thường không nên bật synchronize=true,
+      # mà nên sử dụng migration.
+      DB_PRIMARY_SYNCHRONIZE: "true"
+
+      # CI PostgreSQL chạy local nên không sử dụng SSL.
+      DB_PRIMARY_SSL: "false"
+
+      # ============================================================
+      # Cấu hình Authentication
+      # ============================================================
+
+      # JWT secret dùng cho authentication trong CI/test.
+      # Đây chỉ là secret dành cho CI, không phải production secret.
+      JWT_SECRET: ci-jwt-secret-min-16chars
+
+      # Thời gian hết hạn của access token.
+      JWT_EXPIRY: 1d
+
+      # Secret dùng để tạo/verify refresh token.
+      JWT_REFRESH_TOKEN_SECRET: ci-refresh-secret-16
+
+      # Thời gian hết hạn của refresh token.
+      JWT_REFRESH_TOKEN_EXPIRY: 7d
+
+      # ============================================================
+      # Thông tin application
+      # ============================================================
+
+      # Tên project/application.
+      PROJECT_NAME: enterprise-wms-api
+
+      # Tên source code/project.
+      SOURCE_CODE: wms_api
+
+      # Xác định application đang chạy trong môi trường CI.
+      ENVIRONMENT: CI
+
+      # ============================================================
+      # Cấu hình Redis / CORS
+      # ============================================================
+
+      # Redis service được khởi động ở phía trên.
+      #REDIS_URL: redis://localhost:6379
+
+      # Origin được phép gọi API trong môi trường CI.
+      CORS_ORIGINS: http://localhost:3000
+
+    # Các step được thực hiện tuần tự từ trên xuống dưới.
+    #
+    # Nếu một step fail thì các step phía sau sẽ không được chạy.
     steps:
+      # ============================================================
+      # 1. Checkout source code
+      # ============================================================
+
+      # Lấy source code từ repository về GitHub runner.
       - name: Checkout
         uses: actions/checkout@v4
 
+      # ============================================================
+      # 2. Setup Node.js
+      # ============================================================
+
+      # Cài đặt và cấu hình Node.js cho CI.
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
+          # Project sử dụng Node.js 20.
           node-version: "20"
+
+          # Bật cache cho Yarn dependency.
+          # Giúp các CI run sau cài dependency nhanh hơn.
           cache: yarn
 
+      # ============================================================
+      # 3. Install dependencies
+      # ============================================================
+
+      # Cài toàn bộ dependency của project.
       - name: Install
+
+        # --frozen-lockfile:
+        # Không cho phép Yarn tự thay đổi yarn.lock.
+        #
+        # Đảm bảo package.json và yarn.lock phải nhất quán.
+        # Nếu lockfile không đúng → CI fail.
         run: yarn install --frozen-lockfile
 
-      - name: Lint
-        run: yarn lint
+      # ============================================================
+      # 4. Lint
+      # ============================================================
 
+      # Kiểm tra code style và các lỗi lint.
+      #
+      # Chỉ kiểm tra, KHÔNG tự động sửa source code.
+      - name: Lint (check only — does not rewrite files)
+        run: yarn lint:check
+
+      # ============================================================
+      # 5. Unit Test
+      # ============================================================
+
+      # Chạy unit test.
+      #
+      # Mục đích kiểm tra business logic/component
+      # ở mức isolated.
       - name: Unit tests
+
+        # Cho phép CI pass nếu hiện tại chưa có unit test.
+        #
+        # Ví dụ:
+        # 0 test → vẫn PASS
+        # Có test nhưng test fail → FAIL
         run: yarn test --passWithNoTests
 
+      # ============================================================
+      # 6. E2E Test
+      # ============================================================
+
+      # Chạy End-to-End test.
+      #
+      # E2E kiểm tra luồng thực tế qua API,
+      # database PostgreSQL và Redis.
+      #
+      # Ví dụ WMS:
+      # Create SO → Allocate → Pick → Pack → Ship.
+      - name: E2E tests
+        run: yarn test:e2e
+
+      # ============================================================
+      # 7. Build
+      # ============================================================
+
+      # Build/compile NestJS application.
+      #
+      # Đảm bảo source code có thể compile thành application
+      # trước khi cho phép CD deploy.
       - name: Build
         run: yarn build

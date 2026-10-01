@@ -58,5 +58,7 @@ export function configEnv() {
     SQS_SECRET_ACCESS_KEY: process.env.SQS_SECRET_ACCESS_KEY,
     // REDIS CONFIG
     REDIS_URL: process.env.REDIS_URL,
+    // CORS — comma-separated origins (never use "*" in production)
+    CORS_ORIGINS: process.env.CORS_ORIGINS,
   };
 }

@@ -1,0 +1,27 @@
+# Non-secret config only. Secrets stay in k8s Secret / AWS Secrets Manager — never git.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wms-api-config
+  namespace: wms-prod
+data:
+  PORT: "4001"
+  TZ: "UTC"
+  REQUEST_TIMEOUT: "180000"
+  NODE_ENV: "production"
+  ENVIRONMENT: "PRODUCTION"
+  PROJECT_NAME: "enterprise-wms-api"
+  SOURCE_CODE: "wms_api"
+  SWAGGER_TITLE: "Enterprise WMS API"
+  SWAGGER_DESCRIPTION: "PROD"
+  SWAGGER_VERSION: "1.0"
+  DB_PRIMARY_TYPE: "postgres"
+  DB_PRIMARY_HOST: "CHANGE_ME_RDS_HOST"
+  DB_PRIMARY_PORT: "5432"
+  DB_PRIMARY_USERNAME: "wms"
+  DB_PRIMARY_DATABASE: "wms"
+  DB_PRIMARY_SYNCHRONIZE: "false"
+  DB_PRIMARY_SSL: "true"
+  DB_PRIMARY_SSL_REJECT_UNAUTHORIZED: "true"
+  CORS_ORIGINS: "https://wms-admin.example.com"
+  SQS_ENABLED: "false"

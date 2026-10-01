@@ -1,7 +1,7 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { IsNotEmpty, IsUUID, MinLength } from 'class-validator'
-import * as jwt from 'jsonwebtoken'
-import { MemberEntity } from '~/domains/primary'
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { IsNotEmpty, IsOptional, IsUUID, MinLength } from "class-validator";
+import * as jwt from "jsonwebtoken";
+import { MemberEntity } from "~/domains/primary";
 
 export class JwtPayload implements jwt.JwtPayload {
   @ApiPropertyOptional()
@@ -20,19 +20,21 @@ export class JwtPayload implements jwt.JwtPayload {
   jti?: string | undefined
 }
 export class MemberLoginReq {
-  @ApiProperty({ description: 'Tenant ID (bắt buộc khi login client không qua domain middleware)' })
-  @IsUUID('4')
-  @IsNotEmpty()
-  tenantId: string
+  @ApiPropertyOptional({
+    description: "Optional tenant scope; omit to resolve by username only",
+  })
+  @IsOptional()
+  @IsUUID("4")
+  tenantId?: string;
 
   @ApiProperty()
   @IsNotEmpty()
-  username: string
+  username: string;
 
   @ApiProperty()
   @IsNotEmpty()
   @MinLength(6)
-  password: string
+  password: string;
 }
 
 export class RefreshTokenReq {

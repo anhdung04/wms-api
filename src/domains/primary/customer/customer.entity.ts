@@ -1,0 +1,24 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Column, Entity, Index } from "typeorm";
+import { NSCatalog } from "~/common/enums";
+import { PrimaryBaseEntity } from "~/domains/primary/primary-base.entity";
+
+@Entity("customers")
+export class CustomerEntity extends PrimaryBaseEntity {
+  @ApiProperty({ example: "Công ty XYZ" })
+  @Column({ type: "varchar", length: 255 })
+  name: string;
+
+  @ApiProperty({ example: "CUS-001" })
+  @Column({ type: "varchar", length: 50 })
+  @Index()
+  code: string;
+
+  @ApiProperty({ enum: NSCatalog.EStatus })
+  @Column({ type: "varchar", default: NSCatalog.EStatus.ACTIVE })
+  status: NSCatalog.EStatus;
+
+  @ApiPropertyOptional()
+  @Column({ type: "text", nullable: true })
+  contactInfo?: string;
+}

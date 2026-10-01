@@ -42,9 +42,11 @@ src/
 │       ├── member/                 # Member entity + repo (+ roles M2M)
 │       ├── member-auth/            # RefreshToken entity + repo
 │       ├── role/                   # Role + permissionCodes (jsonb)
-│       ├── warehouse/              # Warehouse root
-│       ├── zone/ aisle/ rack/ level/ location/  # Topology hierarchy
-│       ├── warehouse-member/       # Member↔warehouse assignment (scope)
+│       ├── warehouse/ zone/ aisle/ rack/ level/ location/
+│       ├── warehouse-member/
+│       ├── product/ uom/ product-packaging/ category/
+│       ├── supplier/ customer/ carrier/
+│       ├── inventory/ lpn/         # Stock balance + ledger + LPN
 │       └── index.ts               # Re-exports all entities & repos
 ├── modules/              # ⭐ Feature modules
 │   ├── config-module.ts  # REFIX_MODULE route prefixes
@@ -52,7 +54,7 @@ src/
 │   ├── @providers/       # Global providers (strategies)
 │   ├── @share/           # ShareModule (Global: Redis, Mail, Upload services)
 │   ├── platform/         # Health + Prometheus metrics
-│   ├── client/           # Auth, RBAC, roles, members, warehouse topology
+│   ├── client/           # Auth, RBAC, topology, catalog, inventory
 │   └── index.ts          # Re-exports all modules
 ├── app.module.ts         # Root module
 └── main.ts               # Bootstrap (Swagger, pipes, filters, interceptors)
@@ -482,3 +484,167 @@ Hierarchy: **Warehouse → Zone → Aisle → Rack → Level → Location**
 | Assign access | `POST /api/client/warehouses/:id/members` |
 
 Demo: create WH→…→Location as admin; assign a `TENANT_USER` via members; login as that user and confirm other warehouses return business error.
+
+---
+
+## 📦 M4 — Catalog (Master Data)
+
+Tenant-scoped master data for inventory/inbound later. **Not** warehouse-scoped.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| UOM | `/api/client/uoms` | `SETTING_UOM.*` |
+| Category | `/api/client/categories` | `SETTING_CATEGORY.*` |
+| Product | `/api/client/products` | `SETTING_PRODUCT.*` |
+| Packaging | `/api/client/product-packaging` | `SETTING_PRODUCT_PACKAGING.*` |
+| Supplier / Customer / Carrier | `/api/client/suppliers\|customers\|carriers` | matching `SETTING_*` |
+
+Rules: unique `sku` / `code` / `abbreviation` **per tenant**; product requires valid `baseUomId`; packaging unique `(productId, uomId)` per tenant.
+
+Demo: UOM → Category → Product → Packaging; create Supplier/Customer for later inbound/outbound FKs. Re-run `yarn seed:admin` so admin role picks new permission codes.
+
+---
+
+## 📦 M5 — Inventory Core
+
+Single source of truth for stock + ledger. All qty changes go through `InventoryService`.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Inventory | `/api/client/inventory` | `INVENTORY.VIEW\|ADJUST\|MOVE\|HOLD` |
+| LPN | `/api/client/lpns` | `SETTING_LPN.*` |
+
+| Method | Behavior |
+|--------|----------|
+| `POST .../adjust` | ± qty (or create balance); reject if result &lt; 0; ledger `ADJUSTMENT` |
+| `POST .../move` | debit source / credit target; ledger `MOVEMENT` (from/to) |
+| `POST .../hold\|release` | status only (`GOOD` ↔ `QA_HOLD`/`DAMAGED`); ledger `HOLD`/`RELEASE` |
+
+Warehouse-scoped via `assertWarehouseAccess`. Status: `GOOD` \| `QA_HOLD` \| `DAMAGED`.
+
+---
+
+## 📦 M6 — Inbound
+
+Happy path: ASN → receive to staging LPN → putaway to storage. Stock only via `InventoryService`.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Inbound | `/api/client/inbound` | `INBOUND.VIEW\|CREATE\|RECEIVE\|PUTAWAY\|CANCEL` |
+
+Status: `PLANNED` → `RECEIVING` → `RECEIVED` → `PUTAWAY` → `COMPLETED` (+ `CANCELLED` only from PLANNED/RECEIVING with zero received qty).
+
+| Step | API | Inventory |
+|------|-----|-----------|
+| Create | `POST /inbound` | — |
+| Start | `POST /inbound/:id/start-receiving` | — |
+| Receive line | `POST /inbound/:id/receive-line` | `adjust(+)` at STAGING + LPN + PutawayTask `PENDING` |
+| Putaway | `POST /inbound/:id/putaway` | `move` STAGING→STORAGE; LPN `STORED` |
+| Complete | auto when no pending tasks / `POST .../complete` | — |
+
+Events (stub): `inbound.received`, `lpn.stored` via `@nestjs/event-emitter`.
+
+Demo: need STAGING + STORAGE locations in WH; create inbound with lines → start → receive-line → putaway. Re-seed admin for `INBOUND.*` permissions.
+
+---
+
+## 📦 M7 — Outbound
+
+Happy path: order → allocate FIFO → pick to staging → pack → ship (deduct). Stock via `InventoryService` only.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Outbound | `/api/client/outbound` | `OUTBOUND.VIEW\|CREATE\|ALLOCATE\|PICK\|PACK\|SHIP\|CANCEL` |
+
+Status: `PENDING` → `ALLOCATED` → `PICKED` → `PACKED` → `SHIPPED` → `COMPLETED` (+ `CANCELLED` from PENDING/ALLOCATED).
+
+| Step | API | Inventory |
+|------|-----|-----------|
+| Create | `POST /outbound` | — |
+| Allocate | `POST /outbound/:id/allocate` | Soft-reserve GOOD **STORAGE** FIFO; no oversell |
+| Deallocate | `POST /outbound/:id/deallocate` | Release reservations → PENDING |
+| Pick | `POST /outbound/:id/pick` | `move` STORAGE→STAGING |
+| Pack | `POST /outbound/:id/pack` | Status only (minimal pack record) |
+| Ship | `POST /outbound/:id/ship` | `adjust(-)` at staging; only when `PACKED` |
+
+Events (stub): `picking.completed`, `outbound.shipped`.
+
+Tables: `outbounds`, `outbound_items`, `inventory_allocations`, `pick_tasks`, `packs`.
+
+---
+
+## 💰 M8 — Billing
+
+Happy path: contract (customer + warehouse + rates) → usage events → invoice by period → payment.
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Contracts | `/api/client/billing/contracts` | `BILLING.VIEW\|CONTRACT_MANAGE` |
+| Events | `/api/client/billing/events` | `BILLING.VIEW` |
+| Invoices | `/api/client/billing/invoices` | `BILLING.VIEW\|INVOICE` |
+| Payments | `/api/client/billing/payments` | `BILLING.PAYMENT` |
+| Snapshot | `POST /api/client/billing/snapshots/run` | `BILLING.CONTRACT_MANAGE` |
+
+| Step | API / Job | Notes |
+|------|-----------|-------|
+| Create contract | `POST /billing/contracts` | One ACTIVE per customer+warehouse; rates: storage + handling |
+| Storage snapshot | Cron `0 5 0 * * *` (`modules/schedule`) or manual run | GOOD qty in WH × `storageRatePerUnit` |
+| Handling events | Listen `inbound.received` / `outbound.shipped` | Inbound: sole ACTIVE contract for WH; outbound: by customer+WH |
+| Generate invoice | `POST /billing/invoices/generate` | Sum uninvoiced events in period → `ISSUED` |
+| Record payment | `POST /billing/payments` | If paid ≥ total → `PAID` |
+
+MVP limits: no full pricing engine; inventory has no `customerId` so storage bills the contract’s warehouse as dedicated.
+
+Tables: `contracts`, `billing_events`, `invoices`, `payments`.
+
+---
+
+## 📊 M9 — Reporting & Dashboard
+
+Read-only soft CQRS: aggregate queries only (no writes, no N+1 loops).
+
+| Resource | Route | Permission |
+|----------|-------|------------|
+| Dashboard | `GET /api/client/dashboard/overview` | `DASHBOARD.VIEW` |
+| Inventory by product | `GET /api/client/reporting/inventory-by-product` | `REPORTING.VIEW` |
+| Inventory by location | `GET /api/client/reporting/inventory-by-location` | `REPORTING.VIEW` |
+| Billing by customer | `GET /api/client/reporting/billing-by-customer` | `REPORTING.VIEW` |
+
+| Endpoint | Data |
+|----------|------|
+| Dashboard overview | Open inbound (PLANNED→PUTAWAY), open outbound (PENDING→PACKED), stock Σ qty by warehouse |
+| Inventory by product | `SUM(quantity)` group by product (+ warehouse) |
+| Inventory by location | `SUM(quantity)` group by location |
+| Billing by customer | `SUM(amount)` + uninvoiced from `billing_events` (optional period) |
+
+All queries respect tenant + warehouse scope. Re-seed admin for `DASHBOARD.VIEW` / `REPORTING.VIEW`.
+
+---
+
+## 🔌 M10 — Partner API & Webhook
+
+External channel: `X-Api-Key` + scopes; outbound webhooks on receive/ship.
+
+| Surface | Route | Auth |
+|---------|-------|------|
+| Partner API | `/api/v1/*` | `X-Api-Key` + scopes |
+| Partner Swagger | `/api/v1/docs` | api-key security scheme |
+| Admin API keys | `/api/client/api-key` | JWT + `API_KEY.VIEW\|MANAGE` |
+| Admin webhooks | `/api/client/webhook` | JWT + `WEBHOOK.VIEW\|MANAGE` |
+
+**Partner endpoints**
+
+| Method | Path | Scope |
+|--------|------|-------|
+| GET | `/api/v1/context` | any valid key |
+| POST | `/api/v1/inbound` | `inbound:write` |
+| GET | `/api/v1/inbound/:id` | `inbound:read` |
+| POST | `/api/v1/outbound` | `outbound:write` |
+| GET | `/api/v1/outbound/:id` | `outbound:read` |
+| GET | `/api/v1/inventory` | `inventory:read` |
+
+Missing scope → **403**. Rate limit ~100 req/min per key prefix → **429**.
+
+**Webhook:** register URL + events (`inbound.received`, `outbound.shipped`). On event → insert `webhook_deliveries` → axios POST (HMAC `X-Wms-Signature` if secret set). Inspect deliveries via `GET /api/client/webhook/deliveries`.
+
+Tables: `api_keys`, `webhook_endpoints`, `webhook_deliveries`. Re-seed admin for `API_KEY.*` / `WEBHOOK.*`.

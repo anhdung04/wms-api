@@ -1,0 +1,56 @@
+import { Body, Param, Query, UseGuards } from "@nestjs/common";
+import { ApiBearerAuth } from "@nestjs/swagger";
+import { DefController, DefGet, DefPost } from "ape-nestjs-typeorm3-kit";
+import { PERMISSION_CODES } from "~/common/enums/permission.config";
+import { PermissionGuard, RequirePermissions } from "../@guards";
+import {
+  AdjustInventoryDto,
+  HoldInventoryDto,
+  ListInventoryDto,
+  MoveInventoryDto,
+  ReleaseInventoryDto,
+} from "./dto";
+import { InventoryService } from "./inventory.service";
+
+@ApiBearerAuth("bearer")
+@UseGuards(PermissionGuard)
+@DefController("inventory")
+export class InventoryController {
+  constructor(private readonly inventoryService: InventoryService) {}
+
+  @DefGet()
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.VIEW])
+  list(@Query() params: ListInventoryDto) {
+    return this.inventoryService.list(params);
+  }
+
+  @DefPost("adjust")
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.ADJUST])
+  adjust(@Body() dto: AdjustInventoryDto) {
+    return this.inventoryService.adjust(dto);
+  }
+
+  @DefPost("move")
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.MOVE])
+  move(@Body() dto: MoveInventoryDto) {
+    return this.inventoryService.move(dto);
+  }
+
+  @DefPost("hold")
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.HOLD])
+  hold(@Body() dto: HoldInventoryDto) {
+    return this.inventoryService.hold(dto);
+  }
+
+  @DefPost("release")
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.HOLD])
+  release(@Body() dto: ReleaseInventoryDto) {
+    return this.inventoryService.release(dto);
+  }
+
+  @DefGet(":id")
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.VIEW])
+  detail(@Param("id") id: string) {
+    return this.inventoryService.detail(id);
+  }
+}

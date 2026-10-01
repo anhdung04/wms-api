@@ -1,0 +1,47 @@
+# CD PROD — GitHub Environment "production" should require reviewers.
+# Trigger: version tag (v1.2.3) or manual dispatch. Never auto-deploy from a random push.
+name: CD · production
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type deploy-prod to confirm
+        required: true
+        type: string
+
+concurrency:
+  group: cd-prod
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Confirm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger
+        run: echo "CD prod — ${{ github.event_name }} ${{ github.ref }}"
+
+      - name: Require confirm on manual runs
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.confirm != 'deploy-prod'
+        run: |
+          echo "::error::Type deploy-prod in the confirm input."
+          exit 1
+
+  ci:
+    name: Gate (CI)
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy PROD
+    needs: ci
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: production
+      k8s_dir: k8s/prod
+      namespace: wms-prod
+      extra_tag: ${{ github.ref_type == 'tag' && github.ref_name || 'prod' }}
+    secrets: inherit
