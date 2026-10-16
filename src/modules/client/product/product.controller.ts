@@ -1,5 +1,5 @@
 import { Body, Param, Query, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiOperation } from "@nestjs/swagger";
 import {
   DefController,
   DefGet,
@@ -21,6 +21,13 @@ export class ProductController {
   @RequirePermissions([PERMISSION_CODES.SETTING_PRODUCT.VIEW])
   list(@Query() params: ListProductDto) {
     return this.productService.list(params);
+  }
+
+  @DefPost("export-excel")
+  @RequirePermissions([PERMISSION_CODES.SETTING_PRODUCT.VIEW])
+  @ApiOperation({ summary: "Xuất danh sách sản phẩm ra file Excel" })
+  exportExcel(@Body() data: ListProductDto) {
+    return this.productService.exportExcel(data);
   }
 
   @DefPost("active/:id")

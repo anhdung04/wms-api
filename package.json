@@ -57,6 +57,7 @@
     "class-validator-jsonschema": "^5.0.2",
     "dayjs": "^1.11.13",
     "dotenv": "^17.4.2",
+    "exceljs": "^4.4.0",
     "extensionsjs": "^1.2.0",
     "fast-glob": "^3.3.3",
     "mssql": "^11.0.1",

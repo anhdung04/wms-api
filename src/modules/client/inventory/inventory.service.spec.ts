@@ -9,6 +9,9 @@ import {
   LpnRepo,
   ProductRepo,
 } from "~/domains/primary";
+import { StorageContract } from "~/modules/@share/contracts/storage.contract";
+import { ExcelStreamingExportService } from "~/modules/@share/services/excel-streaming-export.service";
+import { PagedExportRunnerService } from "~/modules/@share/services/paged-export-runner.service";
 import { InventoryService } from "./inventory.service";
 
 jest.mock("typeorm-transactional", () => ({
@@ -30,6 +33,8 @@ describe("InventoryService", () => {
     save: jest.Mock;
     create: jest.Mock;
     findPagination: jest.Mock;
+    count: jest.Mock;
+    find: jest.Mock;
     remove: jest.Mock;
   };
   let txnRepo: { save: jest.Mock; create: jest.Mock };
@@ -56,6 +61,8 @@ describe("InventoryService", () => {
       save: jest.fn(async (row) => ({ id: row.id ?? "inv-1", ...row })),
       create: jest.fn((row) => ({ ...row })),
       findPagination: jest.fn(),
+      count: jest.fn(),
+      find: jest.fn(),
       remove: jest.fn(async (row) => row),
     };
     txnRepo = {
@@ -82,6 +89,22 @@ describe("InventoryService", () => {
         { provide: ProductRepo, useValue: productRepo },
         { provide: LocationRepo, useValue: locationRepo },
         { provide: LpnRepo, useValue: lpnRepo },
+        {
+          provide: StorageContract,
+          useValue: {
+            upload: jest.fn().mockResolvedValue({ key: "k", fileUrl: "u" }),
+            uploadStream: jest.fn().mockResolvedValue({ key: "k", fileUrl: "u" }),
+            getSignedUrl: jest.fn().mockResolvedValue("http://mock/signed"),
+          },
+        },
+        {
+          provide: ExcelStreamingExportService,
+          useValue: { createAndUpload: jest.fn() },
+        },
+        {
+          provide: PagedExportRunnerService,
+          useValue: { run: jest.fn() },
+        },
       ],
     }).compile();
 
@@ -344,4 +367,49 @@ describe("InventoryService", () => {
       );
     });
   });
+
+  describe("exportExcel", () => {
+    it("uses in-memory export when totalCount <= 500", async () => {
+      inventoryRepo.count = jest.fn().mockResolvedValue(10);
+      inventoryRepo.find = jest.fn().mockResolvedValue([
+        {
+          id: "inv-1",
+          quantity: 50,
+          inventoryStatus: NSInventory.EStatus.GOOD,
+          batchNumber: "BATCH-1",
+          expiryDate: "2026-12-31",
+          warehouse: { name: "Main Warehouse", code: "WH-01" },
+          product: { sku: "SKU-01", name: "Product A", baseUom: { name: "Cái" } },
+          location: { code: "A-01-01" },
+          lpn: { lpnNumber: "LPN-001" },
+          updatedDate: new Date(),
+        },
+      ]);
+
+      const res = await service.exportExcel({} as any);
+
+      expect(inventoryRepo.count).toHaveBeenCalled();
+      expect(inventoryRepo.find).toHaveBeenCalled();
+      expect(res).toEqual({ fileUrl: "http://mock/signed" });
+    });
+
+    it("uses streaming export when totalCount > 500", async () => {
+      inventoryRepo.count = jest.fn().mockResolvedValue(1500);
+      const streamingService = (service as any).streamingExportService;
+      streamingService.createAndUpload.mockResolvedValue({
+        fileUrl: "http://mock/streaming-signed",
+      });
+
+      const res = await service.exportExcel({} as any);
+
+      expect(streamingService.createAndUpload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sheetName: "TonKho",
+          filePrefix: "inventory_export",
+        }),
+      );
+      expect(res).toEqual({ fileUrl: "http://mock/streaming-signed" });
+    });
+  });
 });
+

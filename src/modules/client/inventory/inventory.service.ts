@@ -1,5 +1,6 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectRepo } from "ape-nestjs-typeorm3-kit";
+import * as ExcelJS from "exceljs";
 import { IsNull } from "typeorm";
 import { Transactional } from "typeorm-transactional";
 import { BusinessException } from "~/@systems/exceptions";
@@ -13,6 +14,9 @@ import {
   ProductRepo,
 } from "~/domains/primary";
 import { InventoryEntity } from "~/domains/primary/inventory/inventory.entity";
+import { StorageContract } from "~/modules/@share/contracts/storage.contract";
+import { ExcelStreamingExportService } from "~/modules/@share/services/excel-streaming-export.service";
+import { PagedExportRunnerService } from "~/modules/@share/services/paged-export-runner.service";
 import { clientSessionContext } from "../client-session.context";
 import {
   applyWarehouseScopeToWhere,
@@ -47,6 +51,8 @@ function isPgUniqueViolation(error: unknown): boolean {
 
 @Injectable()
 export class InventoryService {
+  private readonly logger = new Logger(InventoryService.name);
+
   constructor(
     @InjectRepo(InventoryRepo) private readonly inventoryRepo: InventoryRepo,
     @InjectRepo(InventoryTransactionRepo)
@@ -56,6 +62,10 @@ export class InventoryService {
     @InjectRepo(ProductRepo) private readonly productRepo: ProductRepo,
     @InjectRepo(LocationRepo) private readonly locationRepo: LocationRepo,
     @InjectRepo(LpnRepo) private readonly lpnRepo: LpnRepo,
+    @Inject(StorageContract)
+    private readonly storageService: StorageContract,
+    private readonly streamingExportService: ExcelStreamingExportService,
+    private readonly pagedRunner: PagedExportRunnerService,
   ) {}
 
   async list(params: ListInventoryDto) {
@@ -82,6 +92,119 @@ export class InventoryService {
     if (!row) throw new BusinessException("Inventory not found");
     assertWarehouseAccess(row.warehouseId);
     return row;
+  }
+
+  async exportExcel(params: ListInventoryDto): Promise<{ fileUrl: string }> {
+    const tenantId = clientSessionContext.tenantId;
+    const where: Record<string, unknown> = { tenantId };
+    if (params.warehouseId) where.warehouseId = params.warehouseId;
+    if (params.productId) where.productId = params.productId;
+    if (params.locationId) where.locationId = params.locationId;
+    if (params.inventoryStatus) where.inventoryStatus = params.inventoryStatus;
+    applyWarehouseScopeToWhere(where);
+
+    const totalCount = await this.inventoryRepo.count({ where } as any);
+    const threshold = 500;
+
+    this.logger.log(
+      `[exportExcel] totalCount=${totalCount}, threshold=${threshold}, mode=${totalCount > threshold ? "STREAMING" : "IN_MEMORY"}`,
+    );
+
+    const COLUMNS: Partial<ExcelJS.Column>[] = [
+      { header: "STT", key: "stt", width: 8 },
+      { header: "Kho hàng", key: "warehouseName", width: 22 },
+      { header: "Mã vị trí", key: "locationCode", width: 18 },
+      { header: "Mã SKU", key: "sku", width: 20 },
+      { header: "Tên sản phẩm", key: "productName", width: 30 },
+      { header: "Đơn vị tính", key: "uom", width: 15 },
+      { header: "Mã LPN", key: "lpnCode", width: 18 },
+      { header: "Số lượng tồn", key: "quantity", width: 14 },
+      { header: "Trạng thái", key: "status", width: 16 },
+      { header: "Số lô (Batch)", key: "batchNumber", width: 18 },
+      { header: "Hạn sử dụng", key: "expiryDate", width: 16 },
+      { header: "Cập nhật cuối", key: "updatedDate", width: 20 },
+    ];
+
+    const mapInventoryToRow = (item: InventoryEntity, index: number) => ({
+      stt: index + 1,
+      warehouseName: item.warehouse?.name || item.warehouse?.code || "",
+      locationCode: item.location?.code || "",
+      sku: item.product?.sku || "",
+      productName: item.product?.name || "",
+      uom: item.product?.baseUom?.name || item.product?.baseUom?.abbreviation || "",
+      lpnCode: item.lpn?.lpnNumber || "",
+      quantity: item.quantity,
+      status: item.inventoryStatus,
+      batchNumber: item.batchNumber || "-",
+      expiryDate: item.expiryDate || "-",
+      updatedDate: item.updatedDate
+        ? new Date(item.updatedDate).toISOString().replace("T", " ").slice(0, 19)
+        : "",
+    });
+
+    const uploadName = `inventory/TonKho_${Date.now()}.xlsx`;
+
+    // MODE 1: Streaming S3 cho dữ liệu lớn (> threshold)
+    if (totalCount > threshold) {
+      this.logger.log(`[exportExcel] Starting streaming export — batchSize=500`);
+      return this.streamingExportService.createAndUpload({
+        sheetName: "TonKho",
+        filePrefix: "inventory_export",
+        uploadName,
+        columns: COLUMNS,
+        writer: async (worksheet) => {
+          let globalIndex = 0;
+          await this.pagedRunner.run<InventoryEntity>({
+            batchSize: 500,
+            fetchPage: (pageIndex, pageSize) =>
+              this.inventoryRepo.find({
+                where: where as any,
+                relations: {
+                  warehouse: true,
+                  product: { baseUom: true },
+                  location: true,
+                  lpn: true,
+                },
+                order: { createdDate: "DESC" },
+                skip: (pageIndex - 1) * pageSize,
+                take: pageSize,
+              }),
+            onPage: async (items) => {
+              for (const item of items) {
+                worksheet.addRow(mapInventoryToRow(item, globalIndex++)).commit();
+              }
+            },
+          });
+        },
+      });
+    }
+
+    // MODE 2: In-memory cho dữ liệu nhỏ (<= threshold)
+    this.logger.log(`[exportExcel] Starting in-memory export`);
+    const items = await this.inventoryRepo.find({
+      where: where as any,
+      relations: {
+        warehouse: true,
+        product: { baseUom: true },
+        location: true,
+        lpn: true,
+      },
+      order: { createdDate: "DESC" },
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet("TonKho");
+    worksheet.columns = COLUMNS as ExcelJS.Column[];
+
+    items.forEach((item, index) => {
+      worksheet.addRow(mapInventoryToRow(item, index));
+    });
+
+    const buffer = (await workbook.xlsx.writeBuffer()) as unknown as Buffer;
+    const { key } = await this.storageService.upload(buffer, uploadName);
+    const signedUrl = await this.storageService.getSignedUrl(key, 300);
+
+    return { fileUrl: signedUrl };
   }
 
   /** Single facade entry for qty changes — always writes ADJUSTMENT ledger. */

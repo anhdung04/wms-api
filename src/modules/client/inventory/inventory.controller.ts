@@ -1,5 +1,5 @@
 import { Body, Param, Query, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiOperation } from "@nestjs/swagger";
 import { DefController, DefGet, DefPost } from "ape-nestjs-typeorm3-kit";
 import { PERMISSION_CODES } from "~/common/enums/permission.config";
 import { PermissionGuard, RequirePermissions } from "../@guards";
@@ -22,6 +22,13 @@ export class InventoryController {
   @RequirePermissions([PERMISSION_CODES.INVENTORY.VIEW])
   list(@Query() params: ListInventoryDto) {
     return this.inventoryService.list(params);
+  }
+
+  @DefPost("export-excel")
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.VIEW])
+  @ApiOperation({ summary: "Xuất dữ liệu tồn kho ra Excel (Streaming/In-memory)" })
+  exportExcel(@Body() data: ListInventoryDto) {
+    return this.inventoryService.exportExcel(data);
   }
 
   @DefPost("adjust")

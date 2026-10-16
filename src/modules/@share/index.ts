@@ -11,9 +11,15 @@ import { IdempotencyInterceptor } from "~/@systems/interceptors/idempotency.inte
 
 import { StorageModule } from "./implementations/storage";
 import { StorageContract } from "./contracts/storage.contract";
+import {
+  ExcelStreamingExportService,
+  PagedExportRunnerService,
+} from "./services";
 
 export * from "./contracts";
 export * from "./implementations/storage";
+export * from "./services/excel-streaming-export.service";
+export * from "./services/paged-export-runner.service";
 
 /**
  * ShareModule là Global Aggregator Module.
@@ -28,6 +34,8 @@ export * from "./implementations/storage";
     RedisService,
     MailService,
     IdempotencyService,
+    ExcelStreamingExportService,
+    PagedExportRunnerService,
     {
       provide: APP_INTERCEPTOR,
       useClass: IdempotencyInterceptor,
@@ -40,6 +48,8 @@ export * from "./implementations/storage";
     IdempotencyService,
     StorageModule,
     StorageContract,
+    ExcelStreamingExportService,
+    PagedExportRunnerService,
   ],
   controllers: [],
 })
