@@ -6,6 +6,7 @@ dotenv.config();
 import { NestFactory, Reflector } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { GLOBAL_PREFIX } from "./common/constants";
+import { join } from "path";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { ValidatePipe } from "./@systems/pipe";
 import * as express from "express";
@@ -119,6 +120,10 @@ const bootstrap = async () => {
   );
 
   configSwagger(app);
+
+  app.useStaticAssets(join(process.cwd(), "./src/assets/storage"), {
+    prefix: "/public/",
+  });
 
   await app.listen(port);
 

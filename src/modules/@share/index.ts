@@ -9,6 +9,12 @@ import { PrimaryRepoModule } from "~/domains/primary/primary-repo.module";
 import { IdempotencyService } from "./idempotency/idempotency.service";
 import { IdempotencyInterceptor } from "~/@systems/interceptors/idempotency.interceptor";
 
+import { StorageModule } from "./implementations/storage";
+import { StorageContract } from "./contracts/storage.contract";
+
+export * from "./contracts";
+export * from "./implementations/storage";
+
 /**
  * ShareModule là Global Aggregator Module.
  * @Global() giúp các Port có thể được Inject (tiêm) ở bất kỳ đâu mà không cần import tường minh.
@@ -16,7 +22,7 @@ import { IdempotencyInterceptor } from "~/@systems/interceptors/idempotency.inte
 @Global()
 @ChildModule({
   prefix: REFIX_MODULE.share,
-  imports: [PrimaryRepoModule],
+  imports: [PrimaryRepoModule, StorageModule],
   providers: [
     UploadFileService,
     RedisService,
@@ -27,9 +33,17 @@ import { IdempotencyInterceptor } from "~/@systems/interceptors/idempotency.inte
       useClass: IdempotencyInterceptor,
     },
   ],
-  exports: [UploadFileService, RedisService, MailService, IdempotencyService],
+  exports: [
+    UploadFileService,
+    RedisService,
+    MailService,
+    IdempotencyService,
+    StorageModule,
+    StorageContract,
+  ],
   controllers: [],
 })
 export class ShareModule implements NestModule {
   configure(_consumer: MiddlewareConsumer) {}
 }
+

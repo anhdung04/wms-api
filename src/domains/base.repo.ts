@@ -1,10 +1,27 @@
 import { RepositoryWrapper } from "ape-nestjs-typeorm3-kit";
-import { FindOneOptions, DeepPartial, SaveOptions } from "typeorm";
+import {
+  FindOneOptions,
+  DeepPartial,
+  SaveOptions,
+  SelectQueryBuilder,
+  QueryRunner,
+} from "typeorm";
 import { PageRequest, PageResponse } from "~/@systems/utils/page.utils";
 
 const pageSizeDefault = 10;
 
 export class BaseRepository<Entity> extends RepositoryWrapper<Entity> {
+  override createQueryBuilder(
+    alias?: string,
+    queryRunner?: QueryRunner,
+  ): SelectQueryBuilder<Entity> {
+    return this.manager.createQueryBuilder(
+      this.metadata.target,
+      alias || this.metadata.targetName,
+      queryRunner || this.manager.queryRunner,
+    );
+  }
+
   async findOrCreate(value: Partial<Entity>, options?: FindOneOptions<Entity>) {
     let entity = (await this.findOne(options)) as any;
 

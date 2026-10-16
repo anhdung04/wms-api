@@ -45,10 +45,13 @@ export function configEnv() {
     SES_USER: process.env.SES_USER,
     SES_PASS: process.env.SES_PASS,
     SES_FROM: process.env.SES_FROM,
-    // AWS S3 (optional — UploadFileService)
+    // AWS S3 (optional — UploadFileService & S3StorageAdapter)
     AWS_S3_ACCESS_KEY_ID: process.env.AWS_S3_ACCESS_KEY_ID,
     AWS_S3_SECRET_ACCESS_KEY: process.env.AWS_S3_SECRET_ACCESS_KEY,
     AWS_S3_BUCKET_NAME: process.env.AWS_S3_BUCKET_NAME,
+    AWS_S3_REGION: process.env.AWS_S3_REGION || "ap-southeast-1",
+    AWS_S3_FOLDER: process.env.AWS_S3_FOLDER || "wms",
+    AWS_S3_DOCUMENT_FOLDER: process.env.AWS_S3_DOCUMENT_FOLDER || "documents",
     LINK_UPLOAD_S3: process.env.LINK_UPLOAD_S3,
     // SQS CONFIG
     SQS_ENABLED: parserHelper.stringToBoolean(process.env.SQS_ENABLED),
