@@ -113,6 +113,9 @@ export namespace NSPermissionConfig {
       VIEW: "WEBHOOK.VIEW",
       MANAGE: "WEBHOOK.MANAGE",
     },
+    NOTIFICATION: {
+      VIEW: "NOTIFICATION.VIEW",
+    },
   } as const;
 }
 

@@ -12,11 +12,12 @@ import { ClientMiddleware } from "./client.middleware";
 
 const controllers = lazyLoadClasses(__dirname, [".controller"]);
 const services = lazyLoadClasses(__dirname, [".service"]);
+const gateways = lazyLoadClasses(__dirname, [".gateway"]);
 
 @ChildModule({
   prefix: REFIX_MODULE.client,
   imports: [PrimaryRepoModule, ClientAuthModule, QueueModule.forRoot()],
-  providers: [...services, ClientMiddleware],
+  providers: [...services, ...gateways, ClientMiddleware],
   controllers: [...controllers],
 })
 export class ClientModule implements NestModule {

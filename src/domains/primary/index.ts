@@ -94,3 +94,5 @@ export * from "./storage-snapshot/storage-snapshot.entity";
 export * from "./storage-snapshot/storage-snapshot.repo";
 export * from "./api-request-log/api-request-log.entity";
 export * from "./api-request-log/api-request-log.repo";
+export * from "./notification/notification.entity";
+export * from "./notification/notification.repo";
