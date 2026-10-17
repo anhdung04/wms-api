@@ -90,3 +90,6 @@ export interface ChangePasswordReq {
   oldPassword: string;
   newPassword: string;
 }
+
+export * from "./confirm-import.dto";
+

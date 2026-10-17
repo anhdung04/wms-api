@@ -50,7 +50,7 @@ export class ExcelStreamingExportService {
     try {
       await writer(worksheet);
       await workbook.commit();
-      return this.uploadStreamingWorkbook(tempFilePath, uploadName);
+      return await this.uploadStreamingWorkbook(tempFilePath, uploadName);
     } finally {
       await fs.unlink(tempFilePath).catch(() => null);
     }

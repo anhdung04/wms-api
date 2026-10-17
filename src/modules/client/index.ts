@@ -11,7 +11,7 @@ import { ClientAuthModule } from "./@guards/client-auth";
 import { ClientMiddleware } from "./client.middleware";
 
 const controllers = lazyLoadClasses(__dirname, [".controller"]);
-const services = lazyLoadClasses(__dirname, [".service"]);
+const services = lazyLoadClasses(__dirname, [".service", ".validator"]);
 const gateways = lazyLoadClasses(__dirname, [".gateway"]);
 
 @ChildModule({
