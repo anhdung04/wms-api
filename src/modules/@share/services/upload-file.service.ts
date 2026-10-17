@@ -1,46 +1,45 @@
-import { Injectable } from "@nestjs/common";
-import * as AWS from "aws-sdk";
+import { Inject, Injectable, Logger } from "@nestjs/common";
+import { StorageContract } from "../contracts/storage.contract";
 import { configEnv } from "~/@config/env";
+
+export interface UploadFileResponse {
+  key: string;
+  Key: string;
+  Location: string;
+  fileUrl: string;
+  Bucket: string;
+  ETag?: string;
+  ServerSideEncryption?: string;
+}
 
 @Injectable()
 export class UploadFileService {
-  private s3: AWS.S3;
-  private LINK_UPLOAD_S3: string;
-  private AWS_S3_BUCKET_NAME: string;
-  constructor() {
-    const {
-      AWS_S3_ACCESS_KEY_ID,
-      AWS_S3_SECRET_ACCESS_KEY,
-      AWS_S3_BUCKET_NAME,
-      LINK_UPLOAD_S3,
-    } = configEnv();
-    this.LINK_UPLOAD_S3 = LINK_UPLOAD_S3;
-    this.AWS_S3_BUCKET_NAME = AWS_S3_BUCKET_NAME;
-    // Cấu hình AWS SDK
-    AWS.config.update({
-      accessKeyId: AWS_S3_ACCESS_KEY_ID,
-      secretAccessKey: AWS_S3_SECRET_ACCESS_KEY,
-      region: "ap-southeast-1", // Thay đổi region theo nhu cầu
-    });
+  private readonly logger = new Logger(UploadFileService.name);
 
-    this.s3 = new AWS.S3();
-  }
+  constructor(
+    @Inject(StorageContract)
+    private readonly storageService: StorageContract,
+  ) {}
 
   async uploadFile(
     file: Buffer | Uint8Array | Blob | string,
-    key: string,
-    contentType?: string,
-  ): Promise<AWS.S3.ManagedUpload.SendData> {
-    const keyFile = `${this.LINK_UPLOAD_S3}/${key}`;
-    const params: AWS.S3.PutObjectRequest = {
-      Bucket: this.AWS_S3_BUCKET_NAME,
-      Key: keyFile,
-      Body: file,
-      ContentType: contentType || "application/octet-stream",
-      ACL: "public-read", // Có thể thay đổi quyền truy cập
-    };
+    fileName: string,
+    _contentType?: string,
+    folder: string = "documents",
+  ): Promise<UploadFileResponse> {
+    const buffer = Buffer.isBuffer(file) ? file : Buffer.from(file as any);
+    const result = await this.storageService.upload(buffer, fileName, folder);
+    const { AWS_S3_BUCKET_NAME } = configEnv();
 
-    return this.s3.upload(params).promise();
+    return {
+      key: result.key,
+      Key: result.key,
+      Location: result.fileUrl,
+      fileUrl: result.fileUrl,
+      Bucket: AWS_S3_BUCKET_NAME || "local-storage",
+      ETag: `"${Date.now()}"`,
+      ServerSideEncryption: "AES256",
+    };
   }
 
   async uploadMultipleFiles(
@@ -49,11 +48,13 @@ export class UploadFileService {
       key: string;
       contentType?: string;
     }>,
-  ): Promise<AWS.S3.ManagedUpload.SendData[]> {
-    const uploadPromises = files.map(({ file, key, contentType }) =>
-      this.uploadFile(file, key, contentType),
+    folder: string = "documents",
+  ): Promise<UploadFileResponse[]> {
+    return Promise.all(
+      files.map(({ file, key, contentType }) =>
+        this.uploadFile(file, key, contentType, folder),
+      ),
     );
-
-    return Promise.all(uploadPromises);
   }
 }
+
