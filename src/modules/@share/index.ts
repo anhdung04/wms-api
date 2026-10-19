@@ -10,7 +10,6 @@ import { IdempotencyService } from "./idempotency/idempotency.service";
 import { IdempotencyInterceptor } from "~/@systems/interceptors/idempotency.interceptor";
 
 import { StorageModule } from "./implementations/storage";
-import { StorageContract } from "./contracts/storage.contract";
 import {
   ExcelStreamingExportService,
   PagedExportRunnerService,
@@ -47,7 +46,6 @@ export * from "./services/paged-export-runner.service";
     MailService,
     IdempotencyService,
     StorageModule,
-    StorageContract,
     ExcelStreamingExportService,
     PagedExportRunnerService,
   ],

@@ -52,6 +52,11 @@ export class ContractEntity extends PrimaryBaseEntity {
   @Column({ type: "text", nullable: true })
   note?: string | null;
 
+  @ApiPropertyOptional({ type: [String], description: "Tài liệu / hợp đồng đính kèm" })
+  @Column({ type: "jsonb", nullable: true, default: () => "'[]'" })
+  documents?: string[];
+
+
   @ManyToOne(() => CustomerEntity)
   @JoinColumn({ name: "customerId" })
   customer: CustomerEntity;

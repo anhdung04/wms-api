@@ -21,4 +21,9 @@ export class CustomerEntity extends PrimaryBaseEntity {
   @ApiPropertyOptional()
   @Column({ type: "text", nullable: true })
   contactInfo?: string;
+
+  @ApiPropertyOptional({ type: [String], description: "Danh sách tệp tài liệu / hợp đồng đính kèm" })
+  @Column({ type: "jsonb", nullable: true, default: () => "'[]'" })
+  documents?: string[];
 }
+

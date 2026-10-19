@@ -114,8 +114,10 @@ export class BillingService {
         effectiveFrom: dto.effectiveFrom,
         effectiveTo: dto.effectiveTo ?? null,
         note: dto.note ?? null,
+        documents: dto.documents ?? [],
       }),
     );
+
   }
 
   async listEvents(params: ListBillingEventDto) {

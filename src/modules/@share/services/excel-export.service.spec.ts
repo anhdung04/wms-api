@@ -54,9 +54,16 @@ describe('Excel Export Engine (Streaming & Paged Runner)', () => {
     beforeEach(() => {
       storageService = {
         upload: jest.fn(),
-        uploadStream: jest.fn().mockResolvedValue({
-          key: 'test/export_123.xlsx',
-          url: 'http://localhost:4001/public/test/export_123.xlsx',
+        uploadStream: jest.fn().mockImplementation(async (stream: Readable) => {
+          await new Promise((resolve) => {
+            stream.on('open', resolve);
+            stream.on('error', resolve);
+          });
+          stream.destroy();
+          return {
+            key: 'test/export_123.xlsx',
+            url: 'http://localhost:4001/public/test/export_123.xlsx',
+          };
         }),
         getSignedUrl: jest.fn().mockResolvedValue('http://localhost:4001/public/test/export_123.xlsx?signed=true'),
         download: jest.fn(),

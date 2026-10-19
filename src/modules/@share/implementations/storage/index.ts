@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { S3StorageAdapter, s3StorageConfig } from './s3-storage.adapter';
 import { LocalStorageAdapter, localStorageConfig } from './local-storage.adapter';
@@ -29,6 +29,7 @@ const storageProvider = {
   inject: [S3StorageAdapter, LocalStorageAdapter],
 };
 
+@Global()
 @Module({
   imports: [
     ConfigModule.forFeature(s3StorageConfig),

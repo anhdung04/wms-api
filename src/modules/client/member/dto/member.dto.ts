@@ -27,6 +27,11 @@ export class CreateMemberDto {
   @IsOptional()
   fullName?: string;
 
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  avatar?: string;
+
   @ApiPropertyOptional({ enum: NSMember.EType })
   @IsEnum(NSMember.EType)
   @IsOptional()
@@ -38,6 +43,47 @@ export class CreateMemberDto {
   @IsUUID("4", { each: true })
   roleIds?: string[];
 }
+
+export class UpdateUserInfoDto {
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  fullName?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  avatar?: string;
+}
+
+export class UpdateMemberDto {
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  fullName?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  avatar?: string;
+
+  @ApiPropertyOptional({ enum: NSMember.EType })
+  @IsEnum(NSMember.EType)
+  @IsOptional()
+  type?: NSMember.EType;
+
+  @ApiPropertyOptional({ enum: NSMember.EStatus })
+  @IsEnum(NSMember.EStatus)
+  @IsOptional()
+  status?: NSMember.EStatus;
+
+  @ApiPropertyOptional({ type: [String], description: "Role IDs to assign" })
+  @IsArray()
+  @IsOptional()
+  @IsUUID("4", { each: true })
+  roleIds?: string[];
+}
+
 
 export class ListMemberDto extends PageRequest {
   @ApiPropertyOptional()

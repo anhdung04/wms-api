@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
+  IsArray,
   IsDateString,
   IsEnum,
   IsNumber,
@@ -9,6 +10,7 @@ import {
   MaxLength,
   Min,
 } from "class-validator";
+
 import { Type } from "class-transformer";
 import { PageRequest } from "~/@systems/utils/page.utils";
 import { NSBilling } from "~/common/enums";
@@ -76,7 +78,14 @@ export class CreateContractDto {
   @IsString()
   @MaxLength(2000)
   note?: string;
+
+  @ApiPropertyOptional({ type: [String], description: "Tài liệu / hợp đồng đính kèm (S3/Storage keys hoặc URLs)" })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  documents?: string[];
 }
+
 
 export class ListBillingEventDto extends PageRequest {
   @ApiPropertyOptional()
