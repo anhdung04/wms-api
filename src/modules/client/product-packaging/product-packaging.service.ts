@@ -47,7 +47,11 @@ export class ProductPackagingService {
     if (params.status) where.status = params.status;
 
     return this.packagingRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { product: true, uom: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

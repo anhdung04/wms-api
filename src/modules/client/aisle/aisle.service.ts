@@ -38,7 +38,11 @@ export class AisleService {
     if (zoneFilter) where.zone = zoneFilter;
 
     return this.aisleRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { zone: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

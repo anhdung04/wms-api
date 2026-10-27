@@ -137,3 +137,26 @@ export class ReleaseInventoryDto {
   @MaxLength(2000)
   notes?: string;
 }
+
+export class ListInventoryTransactionDto extends PageRequest {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID("4")
+  warehouseId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID("4")
+  productId?: string;
+
+  @ApiPropertyOptional({ enum: NSInventory.ETransactionType })
+  @IsOptional()
+  @IsEnum(NSInventory.ETransactionType)
+  transactionType?: NSInventory.ETransactionType;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  referenceType?: string;
+}
+

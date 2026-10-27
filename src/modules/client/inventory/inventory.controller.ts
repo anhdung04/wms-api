@@ -7,6 +7,7 @@ import {
   AdjustInventoryDto,
   HoldInventoryDto,
   ListInventoryDto,
+  ListInventoryTransactionDto,
   MoveInventoryDto,
   ReleaseInventoryDto,
 } from "./dto";
@@ -22,6 +23,13 @@ export class InventoryController {
   @RequirePermissions([PERMISSION_CODES.INVENTORY.VIEW])
   list(@Query() params: ListInventoryDto) {
     return this.inventoryService.list(params);
+  }
+
+  @DefGet("transactions")
+  @RequirePermissions([PERMISSION_CODES.INVENTORY.VIEW])
+  @ApiOperation({ summary: "Danh sách lịch sử giao dịch tồn kho (Thẻ kho)" })
+  listTransactions(@Query() params: ListInventoryTransactionDto) {
+    return this.inventoryService.listTransactions(params);
   }
 
   @DefPost("export-excel")

@@ -77,6 +77,12 @@ export class OutboundController {
     return this.outboundService.cancel(id);
   }
 
+  @DefGet(":id/allocations")
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.VIEW])
+  allocations(@Param("id") id: string) {
+    return this.outboundService.getAllocations(id);
+  }
+
   @DefGet(":id")
   @RequirePermissions([PERMISSION_CODES.OUTBOUND.VIEW])
   detail(@Param("id") id: string) {

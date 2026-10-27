@@ -26,6 +26,7 @@ import {
   AdjustInventoryDto,
   HoldInventoryDto,
   ListInventoryDto,
+  ListInventoryTransactionDto,
   MoveInventoryDto,
   ReleaseInventoryDto,
 } from "./dto";
@@ -78,7 +79,42 @@ export class InventoryService {
     applyWarehouseScopeToWhere(where);
 
     return this.inventoryRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: {
+          warehouse: true,
+          product: { baseUom: true },
+          location: true,
+          lpn: true,
+        },
+        order: { createdDate: "DESC" },
+      },
+      { pageIndex: params.pageIndex, pageSize: params.pageSize },
+    );
+  }
+
+  async listTransactions(params: ListInventoryTransactionDto) {
+    const tenantId = clientSessionContext.tenantId;
+    const where: Record<string, unknown> = { tenantId };
+    if (params.warehouseId) where.warehouseId = params.warehouseId;
+    if (params.productId) where.productId = params.productId;
+    if (params.transactionType) where.transactionType = params.transactionType;
+    if (params.referenceType) where.referenceType = params.referenceType;
+    applyWarehouseScopeToWhere(where);
+
+    return this.txnRepo.findPagination(
+      {
+        where,
+        relations: {
+          warehouse: true,
+          product: { baseUom: true },
+          fromLocation: true,
+          toLocation: true,
+          inventory: true,
+          lpn: true,
+        },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

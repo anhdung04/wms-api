@@ -318,6 +318,44 @@ async function upsertNumberingConfig(
   repo: Repository<NumberingConfigEntity>,
   tenantId: string,
 ): Promise<NumberingConfigEntity> {
+  let outboundRow = await repo.findOne({
+    where: { tenantId, entityType: NSNumbering.EEntityType.OUTBOUND },
+  });
+  if (!outboundRow) {
+    outboundRow = await repo.save(
+      repo.create({
+        tenantId,
+        entityType: NSNumbering.EEntityType.OUTBOUND,
+        name: "Outbound Order (seed)",
+        prefix: "SO-",
+        padLength: 4,
+        currentValue: 0,
+        isActive: true,
+        createdBy: SEED_ACTOR,
+      }),
+    );
+    console.log(`Created OUTBOUND numbering config: ${outboundRow.id}`);
+  }
+
+  let cycleCountRow = await repo.findOne({
+    where: { tenantId, entityType: NSNumbering.EEntityType.CYCLE_COUNT },
+  });
+  if (!cycleCountRow) {
+    cycleCountRow = await repo.save(
+      repo.create({
+        tenantId,
+        entityType: NSNumbering.EEntityType.CYCLE_COUNT,
+        name: "Cycle Count (seed)",
+        prefix: "CC-",
+        padLength: 4,
+        currentValue: 0,
+        isActive: true,
+        createdBy: SEED_ACTOR,
+      }),
+    );
+    console.log(`Created CYCLE_COUNT numbering config: ${cycleCountRow.id}`);
+  }
+
   let row = await repo.findOne({
     where: { tenantId, entityType: NSNumbering.EEntityType.INBOUND },
   });

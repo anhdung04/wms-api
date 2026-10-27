@@ -42,7 +42,11 @@ export class LocationService {
     applyWarehouseScopeToWhere(where);
 
     return this.locationRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { warehouse: true, level: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

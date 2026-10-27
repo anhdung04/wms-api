@@ -51,7 +51,11 @@ export class ProductService {
     if (params.search) where.name = ILike(`%${params.search}%`);
 
     return this.productRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { baseUom: true, category: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

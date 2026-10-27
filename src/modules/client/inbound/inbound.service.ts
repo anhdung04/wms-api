@@ -74,7 +74,11 @@ export class InboundService {
     applyWarehouseScopeToWhere(where);
 
     return this.inboundRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { warehouse: true, supplier: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }
@@ -309,7 +313,8 @@ export class InboundService {
       "startReceiving",
     );
     inbound.status = NSInbound.EInboundStatus.RECEIVING;
-    return this.inboundRepo.save(inbound);
+    await this.inboundRepo.save(inbound);
+    return this.detail(id);
   }
 
   @Transactional()
@@ -512,6 +517,25 @@ export class InboundService {
       task.qcStatus = NSInbound.EQcStatus.PASSED;
       task.status = NSInbound.EPutawayTaskStatus.PENDING;
       await this.putawayTaskRepo.save(task);
+
+      for (const line of qcLines) {
+        if (line.result === NSInbound.EQcResult.PASS) continue;
+        const nonPassTask = this.putawayTaskRepo.create({
+          tenantId: clientSessionContext.tenantId,
+          inboundId: inbound.id,
+          inboundItemId: inboundItem.id,
+          lpnId: dto.lpnId,
+          fromLocationId: task.fromLocationId,
+          quantity: line.quantity,
+          status: NSInbound.EPutawayTaskStatus.CANCELLED,
+          qcStatus:
+            line.result === NSInbound.EQcResult.DAMAGE
+              ? NSInbound.EQcStatus.DAMAGED
+              : NSInbound.EQcStatus.FAILED,
+          qcNote: line.note ?? dto.note ?? null,
+        });
+        await this.putawayTaskRepo.save(nonPassTask);
+      }
     } else {
       const allDamaged = qcLines.every(
         (line) => line.result === NSInbound.EQcResult.DAMAGE,
@@ -520,6 +544,12 @@ export class InboundService {
         ? NSInbound.EQcStatus.DAMAGED
         : NSInbound.EQcStatus.FAILED;
       task.status = NSInbound.EPutawayTaskStatus.CANCELLED;
+      task.qcNote =
+        dto.note ??
+        (qcLines
+          .map((l) => l.note)
+          .filter(Boolean)
+          .join("; ") || null);
       await this.putawayTaskRepo.save(task);
     }
 
@@ -820,7 +850,8 @@ export class InboundService {
     }
 
     inbound.status = NSInbound.EInboundStatus.CANCELLED;
-    return this.inboundRepo.save(inbound);
+    await this.inboundRepo.save(inbound);
+    return this.detail(id);
   }
 
   private assertTransition(

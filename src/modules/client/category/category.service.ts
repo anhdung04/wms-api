@@ -27,7 +27,11 @@ export class CategoryService {
     if (params.parentId) where.parentId = params.parentId;
 
     return this.repo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { parent: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

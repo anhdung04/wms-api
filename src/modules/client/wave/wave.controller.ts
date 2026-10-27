@@ -1,9 +1,9 @@
-import { Body, Param, UseGuards } from "@nestjs/common";
+import { Body, Param, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth } from "@nestjs/swagger";
 import { DefController, DefGet, DefPost } from "ape-nestjs-typeorm3-kit";
 import { PERMISSION_CODES } from "~/common/enums/permission.config";
 import { PermissionGuard, RequirePermissions } from "../@guards";
-import { AssignWaveTasksDto, CreateWaveDto } from "./dto";
+import { AssignWaveTasksDto, CreateWaveDto, ListWaveDto } from "./dto";
 import { WaveService } from "./wave.service";
 
 @ApiBearerAuth("bearer")
@@ -11,6 +11,12 @@ import { WaveService } from "./wave.service";
 @DefController("wave")
 export class WaveController {
   constructor(private readonly waveService: WaveService) {}
+
+  @DefGet()
+  @RequirePermissions([PERMISSION_CODES.OUTBOUND.WAVE])
+  list(@Query() params: ListWaveDto) {
+    return this.waveService.list(params);
+  }
 
   @DefPost()
   @RequirePermissions([PERMISSION_CODES.OUTBOUND.WAVE])

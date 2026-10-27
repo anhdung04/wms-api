@@ -2,11 +2,14 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   ArrayMinSize,
   IsArray,
+  IsEnum,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
 } from "class-validator";
+import { PageRequest } from "~/@systems/utils/page.utils";
+import { NSOutbound } from "~/common/enums";
 
 export class CreateWaveDto {
   @ApiProperty()
@@ -43,3 +46,16 @@ export class AssignWaveTasksDto {
   @IsUUID("4", { each: true })
   pickTaskIds?: string[];
 }
+
+export class ListWaveDto extends PageRequest {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID("4")
+  warehouseId?: string;
+
+  @ApiPropertyOptional({ enum: NSOutbound.EWaveStatus })
+  @IsOptional()
+  @IsEnum(NSOutbound.EWaveStatus)
+  status?: NSOutbound.EWaveStatus;
+}
+

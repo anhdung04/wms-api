@@ -58,6 +58,10 @@ export class OutboundEntity extends PrimaryBaseEntity {
   @JoinColumn({ name: "customerId" })
   customer?: CustomerEntity | null;
 
+  @ManyToOne("WaveEntity", { nullable: true })
+  @JoinColumn({ name: "waveId" })
+  wave?: any | null;
+
   @OneToMany(() => OutboundItemEntity, (item) => item.outbound)
   items: OutboundItemEntity[];
 }

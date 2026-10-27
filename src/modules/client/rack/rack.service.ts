@@ -41,7 +41,11 @@ export class RackService {
     if (zoneFilter) where.aisle = { zone: zoneFilter };
 
     return this.rackRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { aisle: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

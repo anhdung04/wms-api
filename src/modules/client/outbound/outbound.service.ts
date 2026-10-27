@@ -81,7 +81,11 @@ export class OutboundService {
     applyWarehouseScopeToWhere(where);
 
     return this.outboundRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { warehouse: true, customer: true, wave: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }
@@ -91,8 +95,27 @@ export class OutboundService {
       items: { product: true, uom: true },
       customer: true,
       warehouse: true,
+      wave: true,
     });
   }
+
+  async getAllocations(id: string) {
+    const outbound = await this.findOutboundOrFail(id);
+    return this.allocationRepo.find({
+      where: {
+        tenantId: clientSessionContext.tenantId,
+        outboundId: outbound.id,
+      },
+      relations: {
+        location: true,
+        inventory: { product: true },
+        outboundItem: { product: true, uom: true },
+        lpn: true,
+      },
+      order: { createdDate: "ASC" },
+    });
+  }
+
 
   @Transactional()
   async create(dto: CreateOutboundDto) {
@@ -200,9 +223,13 @@ export class OutboundService {
 
     for (const item of outbound.items ?? []) {
       let remaining =
-        item.requestedQuantity -
-        item.allocatedQuantity -
-        (item.backorderQuantity ?? 0);
+        outbound.status === NSOutbound.EOutboundStatus.BACKORDER
+          ? (item.backorderQuantity ?? 0) > 0
+            ? item.backorderQuantity!
+            : item.requestedQuantity - item.allocatedQuantity
+          : item.requestedQuantity -
+            item.allocatedQuantity -
+            (item.backorderQuantity ?? 0);
       if (remaining <= 0) continue;
 
       const candidates = await this.findAllocatableBalances(
@@ -239,6 +266,9 @@ export class OutboundService {
 
         remaining -= take;
         item.allocatedQuantity += take;
+        if (item.backorderQuantity && item.backorderQuantity > 0) {
+          item.backorderQuantity = Math.max(0, item.backorderQuantity - take);
+        }
         totalAllocated += take;
       }
 
@@ -475,6 +505,9 @@ export class OutboundService {
         return this.detail(id);
       }
       // No stock to reallocate → treat remaining gap as backorder on items
+      await this.markUnfilledAsBackorder(outbound.id!);
+    } else {
+      // Whenever all allocations are picked, record any remaining unfilled gap as backorder
       await this.markUnfilledAsBackorder(outbound.id!);
     }
 
@@ -826,7 +859,11 @@ export class OutboundService {
     });
 
     if (remaining === 0) {
-      outbound.status = NSOutbound.EOutboundStatus.COMPLETED;
+      const items = await this.reloadItems(outbound.id!);
+      const hasBackorder = items.some((row) => (row.backorderQuantity ?? 0) > 0);
+      outbound.status = hasBackorder
+        ? NSOutbound.EOutboundStatus.BACKORDER
+        : NSOutbound.EOutboundStatus.COMPLETED;
       await this.outboundRepo.save(outbound);
     }
 
@@ -1127,10 +1164,13 @@ export class OutboundService {
       backorderQuantity?: number;
     }>,
   ): NSOutbound.EOutboundStatus {
+    const hasBackorder = items.some(
+      (item) => (item.backorderQuantity ?? 0) > 0,
+    );
+    if (hasBackorder) return NSOutbound.EOutboundStatus.BACKORDER;
+
     const open = items.some(
-      (item) =>
-        item.allocatedQuantity + (item.backorderQuantity ?? 0) <
-        item.requestedQuantity,
+      (item) => item.allocatedQuantity < item.requestedQuantity,
     );
     return open
       ? NSOutbound.EOutboundStatus.PARTIALLY_ALLOCATED

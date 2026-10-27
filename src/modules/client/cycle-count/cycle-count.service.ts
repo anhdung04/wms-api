@@ -55,6 +55,7 @@ export class CycleCountService {
     return this.sessionRepo.findPagination(
       {
         where,
+        relations: { warehouse: true, details: true },
         order: { createdDate: "DESC" },
       },
       params,
@@ -79,6 +80,7 @@ export class CycleCountService {
       dto.code?.trim() ||
       (await this.numberingConfigService.nextReference(
         NSNumbering.EEntityType.CYCLE_COUNT,
+        dto.warehouseId,
       ));
 
     const session = await this.sessionRepo.save(
@@ -262,7 +264,12 @@ export class CycleCountService {
     const tenantId = clientSessionContext.tenantId;
     const session = await this.sessionRepo.findOne({
       where: { id, tenantId },
-      relations: withDetails ? ["details"] : undefined,
+      relations: withDetails
+        ? {
+            warehouse: true,
+            details: { location: true, product: true },
+          }
+        : { warehouse: true },
     });
     if (!session) throw new BusinessException("Cycle count session not found");
     assertWarehouseAccess(session.warehouseId);

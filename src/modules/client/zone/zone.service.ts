@@ -38,7 +38,11 @@ export class ZoneService {
     applyWarehouseScopeToWhere(where);
 
     return this.zoneRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { warehouse: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

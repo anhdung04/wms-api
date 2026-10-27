@@ -72,4 +72,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS "UQ_cycle_count_details_session_grain"
     COALESCE("batchNumber", '')
   );
 
+-- Seed CYCLE_COUNT numbering config for all tenants that have members/roles if missing
+INSERT INTO numbering_configs (
+  id, "tenantId", "createdDate", "updatedDate", version, "entityType", name, prefix, "padLength", "currentValue", "isActive"
+)
+SELECT
+  gen_random_uuid(),
+  t."tenantId",
+  now(),
+  now(),
+  1,
+  'CYCLE_COUNT',
+  'Cycle Count',
+  'CC-',
+  4,
+  0,
+  true
+FROM (
+  SELECT DISTINCT "tenantId" FROM members WHERE "tenantId" IS NOT NULL
+  UNION
+  SELECT DISTINCT "tenantId" FROM roles WHERE "tenantId" IS NOT NULL
+) t
+WHERE NOT EXISTS (
+  SELECT 1 FROM numbering_configs nc
+  WHERE nc."tenantId" = t."tenantId" AND nc."entityType" = 'CYCLE_COUNT'
+);
+
 COMMIT;

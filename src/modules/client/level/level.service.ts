@@ -41,7 +41,11 @@ export class LevelService {
     if (zoneFilter) where.rack = { aisle: { zone: zoneFilter } };
 
     return this.levelRepo.findPagination(
-      { where, order: { createdDate: "DESC" } },
+      {
+        where,
+        relations: { rack: true },
+        order: { createdDate: "DESC" },
+      },
       { pageIndex: params.pageIndex, pageSize: params.pageSize },
     );
   }

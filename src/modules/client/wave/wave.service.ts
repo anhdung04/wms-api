@@ -16,7 +16,7 @@ import {
 import { OutboxService } from "~/modules/outbox/outbox.service";
 import { clientSessionContext } from "../client-session.context";
 import { assertWarehouseAccess } from "../@utils/warehouse-scope.util";
-import { AssignWaveTasksDto, CreateWaveDto } from "./dto";
+import { AssignWaveTasksDto, CreateWaveDto, ListWaveDto } from "./dto";
 
 @Injectable()
 export class WaveService {
@@ -32,6 +32,65 @@ export class WaveService {
     private readonly outboxService: OutboxService,
   ) {}
 
+  async list(params: ListWaveDto) {
+    const tenantId = clientSessionContext.tenantId;
+    const where: Record<string, unknown> = { tenantId };
+    if (params.warehouseId) {
+      assertWarehouseAccess(params.warehouseId);
+      where.warehouseId = params.warehouseId;
+    }
+    if (params.status) where.status = params.status;
+
+    const result = await this.waveRepo.findPagination(
+      {
+        where,
+        relations: { warehouse: true },
+        order: { createdDate: "DESC" },
+      },
+      { pageIndex: params.pageIndex, pageSize: params.pageSize },
+    );
+
+    const waveIds = (result.data || []).map((w) => w.id).filter(Boolean);
+    if (waveIds.length === 0) return result;
+
+    const outbounds = await this.outboundRepo.find({
+      where: { tenantId, waveId: In(waveIds) },
+      select: ["id", "waveId"],
+    });
+
+    const tasks = await this.pickTaskRepo.find({
+      where: { tenantId, waveId: In(waveIds) },
+      select: ["id", "waveId", "quantity", "status"],
+    });
+
+    const dataWithMetrics = result.data.map((wave) => {
+      const waveOutbounds = outbounds.filter((o) => o.waveId === wave.id);
+      const waveTasks = tasks.filter((t) => t.waveId === wave.id);
+      const totalQuantity = waveTasks.reduce((sum, t) => sum + (t.quantity || 0), 0);
+      const completedTasks = waveTasks.filter(
+        (t) =>
+          t.status === NSOutbound.EPickTaskStatus.COMPLETED ||
+          t.status === NSOutbound.EPickTaskStatus.SHORT_PICKED,
+      );
+      const completedQuantity = completedTasks.reduce((sum, t) => sum + (t.quantity || 0), 0);
+      const progressPercent =
+        waveTasks.length > 0
+          ? Math.round((completedTasks.length / waveTasks.length) * 100)
+          : 0;
+
+      return {
+        ...wave,
+        outboundCount: waveOutbounds.length,
+        taskCount: waveTasks.length,
+        totalQuantity,
+        completedQuantity,
+        progressPercent,
+      };
+    });
+
+    return { ...result, data: dataWithMetrics };
+  }
+
   async detail(id: string) {
     const wave = await this.findWaveOrFail(id);
     const outbounds = await this.outboundRepo.find({
@@ -39,12 +98,24 @@ export class WaveService {
         tenantId: clientSessionContext.tenantId,
         waveId: wave.id,
       },
+      relations: {
+        customer: true,
+      },
       order: { createdDate: "ASC" },
     });
     const tasks = await this.pickTaskRepo.find({
       where: {
         tenantId: clientSessionContext.tenantId,
         waveId: wave.id,
+      },
+      relations: {
+        fromLocation: true,
+        toLocation: true,
+        outbound: true,
+        allocation: {
+          inventory: { product: true },
+        },
+        assignee: true,
       },
       order: { createdDate: "ASC" },
     });

@@ -7,8 +7,8 @@ import { NestFactory } from "@nestjs/core";
 import { setupTransactionContext } from "ape-nestjs-typeorm3-kit";
 import { AppModule } from "~/app.module";
 import securityHelper from "~/@core/helpers/security.helper";
-import { NSMember, NSRole, allPermissionCodes } from "~/common/enums";
-import { MemberEntity, RoleEntity } from "~/domains/primary";
+import { NSMember, NSNumbering, NSRole, allPermissionCodes } from "~/common/enums";
+import { MemberEntity, NumberingConfigEntity, RoleEntity } from "~/domains/primary";
 import { PRIMARY_CONNECTION_NAME } from "~/databases/constants";
 import { DataSource } from "typeorm";
 import { getDataSourceByName } from "typeorm-transactional";
@@ -77,6 +77,45 @@ async function seed() {
       }
       member = await memberRepo.save(member);
       console.log(`Updated admin member: ${member.id}`);
+    }
+
+    const numberingRepo = dataSource.getRepository(NumberingConfigEntity);
+    const defaultConfigs = [
+      {
+        entityType: NSNumbering.EEntityType.INBOUND,
+        name: "Inbound ASN (seed)",
+        prefix: "INB-",
+      },
+      {
+        entityType: NSNumbering.EEntityType.OUTBOUND,
+        name: "Outbound Order (seed)",
+        prefix: "SO-",
+      },
+      {
+        entityType: NSNumbering.EEntityType.CYCLE_COUNT,
+        name: "Cycle Count (seed)",
+        prefix: "CC-",
+      },
+    ];
+
+    for (const cfg of defaultConfigs) {
+      let existing = await numberingRepo.findOne({
+        where: { tenantId, entityType: cfg.entityType },
+      });
+      if (!existing) {
+        existing = numberingRepo.create({
+          tenantId,
+          entityType: cfg.entityType,
+          name: cfg.name,
+          prefix: cfg.prefix,
+          padLength: 4,
+          currentValue: 0,
+          isActive: true,
+          createdBy: "seed",
+        });
+        await numberingRepo.save(existing);
+        console.log(`Created ${cfg.entityType} numbering config: ${existing.id}`);
+      }
     }
 
     console.log("——— Seed complete ———");
